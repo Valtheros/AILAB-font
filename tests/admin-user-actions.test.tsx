@@ -1,14 +1,21 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { deleteUserAndDataAction, removeUserAction } from '@/app/admin/users/actions';
+import {
+  deleteUserAndDataAction,
+  getUserResourceImpactAction,
+  removeUserAction,
+  setUserPasswordAction,
+  setUserRoleAction,
+  transferUserResourcesAction,
+} from '@/app/admin/users/actions';
 
 const fixture = vi.hoisted(() => ({
-  query: vi.fn(), admin: vi.fn(), revalidate: vi.fn(),
+  query: vi.fn(), admin: vi.fn(), revalidate: vi.fn(), setUserPassword: vi.fn(),
   exists: true, storage: true, resources: 0, events: [] as string[],
 }));
 vi.mock('@/lib/auth-database', () => ({ authDatabasePool: { query: fixture.query } }));
 vi.mock('@/lib/admin-auth', () => ({ requireAdminForAction: fixture.admin }));
-vi.mock('@/lib/auth', () => ({ auth: { api: {} } }));
+vi.mock('@/lib/auth', () => ({ auth: { api: { setUserPassword: fixture.setUserPassword } } }));
 vi.mock('next/headers', () => ({ headers: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: fixture.revalidate }));
 
@@ -104,4 +111,33 @@ test('a missing target cannot trigger cleanup', async () => {
   fixture.exists = false;
   expect(await removeUserAction('target')).toEqual({ ok: false, message: 'User not found.' });
   expect(fixture.events).toEqual([]); expect(fetch).not.toHaveBeenCalled();
+});
+
+test('resource impact and transfer actions enforce admin auth before querying user existence', async () => {
+  fixture.admin.mockRejectedValue(new Error('Admin access is required.'));
+  expect(await getUserResourceImpactAction('missing-id')).toEqual({ ok: false, message: 'Admin access is required.' });
+  expect(await transferUserResourcesAction('missing-id', 'other-id')).toEqual({ ok: false, message: 'Admin access is required.' });
+  expect(fixture.query).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('setUserRoleAction rejects invalid role strings at runtime', async () => {
+  expect(await setUserRoleAction('target', 'superadmin' as 'admin')).toEqual({ ok: false, message: 'Invalid role.' });
+  expect(fixture.query).not.toHaveBeenCalled();
+});
+
+test('setUserPasswordAction enforces max length and revokes user sessions', async () => {
+  expect(await setUserPasswordAction('target', 'a'.repeat(129))).toEqual({
+    ok: false,
+    message: 'Password must be 128 characters or fewer.',
+  });
+  expect(fixture.setUserPassword).not.toHaveBeenCalled();
+
+  fixture.setUserPassword.mockResolvedValueOnce({ status: true });
+  expect(await setUserPasswordAction('target', 'ValidPass123!')).toEqual({
+    ok: true,
+    message: 'Password updated and existing sessions revoked.',
+  });
+  expect(fixture.setUserPassword).toHaveBeenCalledOnce();
+  expect(fixture.events).toContain('revoke-sessions');
 });

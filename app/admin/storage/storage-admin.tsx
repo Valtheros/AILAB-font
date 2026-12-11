@@ -25,8 +25,8 @@ export function StorageAdmin() {
     async function load() {
       try {
         const response = await fetch(`${apiBaseUrl()}/api/storage/admin?offset=${page * 50}`, { signal: controller.signal, cache: "no-store" });
-        const result = await response.json();
-        if (!response.ok) throw new Error(computeMessage(result.code, thai, thai ? "โหลดข้อมูลไม่สำเร็จ" : "Could not load storage"));
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result) throw new Error(computeMessage(result?.code, thai, thai ? "โหลดข้อมูลไม่สำเร็จ" : "Could not load storage"));
         if (!controller.signal.aborted) { setData(result); setError(""); }
       } catch (error) { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Request failed"); }
     }
@@ -39,8 +39,8 @@ export function StorageAdmin() {
       const response = await fetch(`${apiBaseUrl()}/api/storage/admin/${encodeURIComponent(user.id)}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ limitGiB: value }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(computeMessage(result.code, thai, thai ? "บันทึกไม่สำเร็จ" : "Could not save quota"));
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result) throw new Error(computeMessage(result?.code, thai, thai ? "บันทึกไม่สำเร็จ" : "Could not save quota"));
       setData(current => current && ({ ...current, users: current.users.map(row => row.id === user.id ? { ...row, ...result } : row) }));
     } catch (error) { setError(error instanceof Error ? error.message : "Request failed"); }
     finally { setBusy(false); }

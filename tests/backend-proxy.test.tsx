@@ -24,8 +24,21 @@ test.each([['storage', 'PSU member'], ['storage', '\u0e2a\u0e21\u0e0a\u0e32\u0e2
   expect(init.headers.get('x-internal-token')).toBe('fixture-internal-token');
   expect(init.headers.has('x-user-name')).toBe(false);
 });
-test.each([null, { id: 'unverified', emailVerified: false }])('missing or unverified sessions never reach backend: %j', async user => {
+test.each([null, { id: 'unverified', emailVerified: false }, { id: 'banned-user', emailVerified: true, banned: true }])('missing, unverified, or banned sessions never reach backend: %j', async user => {
   state.user = user;
   const response = await GET(new NextRequest('https://ailab.example/api/backend/api/storage'), { params: Promise.resolve({ path: ['api', 'storage'] }) });
   expect(response.status).toBe(user ? 403 : 401); expect(state.fetch).not.toHaveBeenCalled();
+});
+
+test('leading empty path segments cannot override the backend origin', async () => {
+  const response = await GET(new NextRequest('https://ailab.example/api/backend//evil.com'), { params: Promise.resolve({ path: ['', 'evil.com'] }) });
+  expect(response.status).toBe(400);
+  expect(state.fetch).not.toHaveBeenCalled();
+});
+
+test('upstream fetch failures return a clean 502 JSON response', async () => {
+  state.fetch.mockRejectedValueOnce(new TypeError('connect ECONNREFUSED'));
+  const response = await GET(new NextRequest('https://ailab.example/api/backend/api/tasks'), { params: Promise.resolve({ path: ['api', 'tasks'] }) });
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({ detail: 'Backend service unavailable' });
 });

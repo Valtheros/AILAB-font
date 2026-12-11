@@ -59,6 +59,9 @@ async function proxyBackend(request: NextRequest, context: RouteContext) {
   if (!session) {
     return Response.json({ detail: "Authentication required" }, { status: 401 });
   }
+  if ((session.user as { banned?: boolean | null }).banned === true) {
+    return Response.json({ detail: "Account is disabled" }, { status: 403 });
+  }
   if (!session.user.emailVerified) {
     return Response.json(
       { detail: "Email verification required" },
@@ -67,17 +70,31 @@ async function proxyBackend(request: NextRequest, context: RouteContext) {
   }
 
   const params = await context.params;
-  const path = `/${(params.path ?? []).map(encodeURIComponent).join("/")}`;
-  const target = new URL(path, backendBaseUrl());
+  const rawSegments = params.path ?? [];
+  if (rawSegments[0] === "") {
+    return Response.json({ detail: "Invalid backend path" }, { status: 400 });
+  }
+  const segments = rawSegments.filter((segment) => segment.length > 0);
+  const path = `/${segments.map(encodeURIComponent).join("/")}`;
+  const baseUrl = new URL(backendBaseUrl());
+  const target = new URL(path, baseUrl);
+  if (target.origin !== baseUrl.origin || path.startsWith("//")) {
+    return Response.json({ detail: "Invalid backend path" }, { status: 400 });
+  }
   target.search = request.nextUrl.search;
 
-  const upstream = await fetch(target, {
-    method: request.method,
-    headers: buildBackendRequestHeaders(request, session),
-    body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
-    cache: "no-store",
-    duplex: "half",
-  } as RequestInit & { duplex?: "half" });
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, {
+      method: request.method,
+      headers: buildBackendRequestHeaders(request, session),
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+      cache: "no-store",
+      duplex: "half",
+    } as RequestInit & { duplex?: "half" });
+  } catch {
+    return Response.json({ detail: "Backend service unavailable" }, { status: 502 });
+  }
 
   const responseHeaders = new Headers(upstream.headers);
   for (const header of blockedResponseHeaders) {

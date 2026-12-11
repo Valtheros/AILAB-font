@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { authDatabasePool } from "@/lib/auth-database";
+import { authPasswordSchema } from "@/lib/auth-validation";
 import { requireAdminForAction } from "@/lib/admin-auth";
 
 export type AdminActionResult = { ok: true; message: string } | { ok: false; message: string };
@@ -131,6 +132,9 @@ async function getUserDeleteImpact(userId: string) {
 export async function setUserRoleAction(userId: string, role: "admin" | "user"): Promise<AdminActionResult> {
   try {
     const session = await requireAdminForAction();
+    if (role !== "admin" && role !== "user") {
+      throw new Error("Invalid role.");
+    }
     await ensureTargetExists(userId);
 
     if (session.user.id === userId && role !== "admin") {
@@ -225,6 +229,7 @@ export async function removeUserAction(userId: string): Promise<AdminActionResul
 
 export async function getUserResourceImpactAction(userId: string): Promise<ResourceImpactResult> {
   try {
+    await requireAdminForAction();
     await ensureTargetExists(userId);
     const data = await backendAdminRequest(`/api/admin/users/${encodeURIComponent(userId)}/resource-impact`);
     return { ok: true, workspaceMemberships: data.workspaceMemberships ?? 0, projects: data.projects ?? 0, datasets: data.datasets ?? 0, runs: data.runs ?? 0, modelApps: data.modelApps ?? 0, activeJobs: data.activeJobs ?? [], totalBytes: data.totalBytes ?? 0 };
@@ -239,6 +244,7 @@ export async function disableUserAction(userId: string): Promise<AdminActionResu
 
 export async function transferUserResourcesAction(userId: string, targetUserId: string): Promise<AdminActionResult> {
   try {
+    await requireAdminForAction();
     await ensureTargetExists(userId);
     await ensureTargetExists(targetUserId);
     const data = await backendAdminRequest(`/api/admin/users/${encodeURIComponent(userId)}/transfer-resources`, {
@@ -276,8 +282,9 @@ export async function setUserPasswordAction(userId: string, newPassword: string)
     await requireAdminForAction();
     await ensureTargetExists(userId);
 
-    if (newPassword.length < 8) {
-      throw new Error("Password must be at least 8 characters.");
+    const parsedPassword = authPasswordSchema.safeParse(newPassword);
+    if (!parsedPassword.success) {
+      throw new Error(parsedPassword.error.issues[0]?.message ?? "Password must be 8 to 128 characters.");
     }
 
     const api = auth.api as unknown as {
@@ -289,11 +296,12 @@ export async function setUserPasswordAction(userId: string, newPassword: string)
     }
 
     await api.setUserPassword({
-      body: { userId, newPassword },
+      body: { userId, newPassword: parsedPassword.data },
       headers: await headers(),
     });
+    await authDatabasePool.query('delete from session where "userId" = $1', [userId]);
     revalidateAdminUsers();
-    return ok("Password updated.");
+    return ok("Password updated and existing sessions revoked.");
   } catch (error) {
     return fail(error);
   }

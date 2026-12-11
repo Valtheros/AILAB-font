@@ -30,8 +30,9 @@ function ModelApiPanelContent({ runSlug }: { runSlug: string }) {
     const controller = new AbortController();
     fetch(`${API}/api/model-endpoints?runSlug=${encodeURIComponent(runSlug)}`, { signal: controller.signal }).then(async (response) => {
       if (response.status === 503) { setUnavailable(true); return; }
-      if (!response.ok) throw new Error();
-      const data = await response.json(); setEndpoint(data.endpoints?.[0] ?? null); setConnected(true);
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) throw new Error();
+      setEndpoint(data.endpoints?.[0] ?? null); setConnected(true);
     }).catch(() => { if (!controller.signal.aborted) setError(thai ? "โหลด Model API ไม่สำเร็จ" : "Could not load Model API."); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [runSlug, thai]);
@@ -45,8 +46,8 @@ function ModelApiPanelContent({ runSlug }: { runSlug: string }) {
 
   const call = async (path: string, method: string, body?: unknown) => {
     const response = await fetch(`${API}${path}`, { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || (thai ? "ดำเนินการไม่สำเร็จ" : "Request failed."));
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(typeof data?.detail === "string" ? data.detail : (thai ? "ดำเนินการไม่สำเร็จ" : "Request failed."));
     return data;
   };
   const act = async (action: () => Promise<void>) => {

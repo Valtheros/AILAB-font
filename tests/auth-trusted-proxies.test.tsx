@@ -32,3 +32,11 @@ test('without configured proxies a multi-hop client address fails closed', async
   expect(getIPFromHeader('203.0.113.55, 198.51.100.9', { trustedProxies })).toBeNull();
   expect(getIPFromHeader('198.51.100.9', { trustedProxies })).toBe('198.51.100.9');
 });
+
+test('getRateLimitClientIpKey honors TRUSTED_PROXY_IPS and avoids a shared unknown bucket', async () => {
+  const { getRateLimitClientIpKey } = await import('@/lib/client-ip');
+  expect(getRateLimitClientIpKey({ headers: new Headers({ 'x-forwarded-for': '203.0.113.55, 198.51.100.9, 192.0.2.1' }) }, ['192.0.2.1/32'])).toBe('198.51.100.9');
+  expect(getRateLimitClientIpKey({ headers: new Headers({ 'x-forwarded-for': '198.51.100.9' }) }, [])).toBe('198.51.100.9');
+  expect(getRateLimitClientIpKey({ headers: new Headers({ 'x-forwarded-for': '203.0.113.55, 198.51.100.9' }) }, [])).toBe('untrusted-forwarded-ip');
+  expect(getRateLimitClientIpKey({ headers: new Headers() }, ['192.0.2.1/32'])).toBeNull();
+});

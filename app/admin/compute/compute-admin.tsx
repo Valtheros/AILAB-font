@@ -23,8 +23,8 @@ export function ComputeAdmin() {
     const sequence = ++loadSequence.current;
     try {
       const response = await fetch(`${apiBaseUrl()}/api/compute/admin`, { signal });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Inventory unavailable');
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) throw new Error(typeof data?.detail === 'string' ? data.detail : 'Inventory unavailable');
       if (!signal?.aborted && sequence === loadSequence.current) { setData(data); setError(''); }
     } catch (e) { if (!signal?.aborted && sequence === loadSequence.current) setError(e instanceof Error ? e.message : 'Request failed'); }
   }, []);
@@ -39,8 +39,8 @@ export function ComputeAdmin() {
     setBusy(true);
     try {
       const response = await fetch(`${apiBaseUrl()}/api/compute/admin/${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Update failed');
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) throw new Error(typeof data?.detail === 'string' ? data.detail : 'Update failed');
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : 'Update failed'); }
     finally { setBusy(false); }

@@ -75,3 +75,18 @@ test('dataset version metadata alone opens resource cleanup', async () => {
   expect(await screen.findByText(/Manage data for owner@example.test/)).toBeTruthy();
   expect(actions.remove).not.toHaveBeenCalled();
 });
+
+test('model app or active app prediction resources alone open resource cleanup', async () => {
+  const user: AdminUserRow = {
+    id: 'owner', name: 'Requester', email: 'requester@example.test', emailVerified: true,
+    role: 'user', banned: false, banReason: null, banExpires: null,
+    createdAt: '2026-01-01', updatedAt: '2026-01-01', sessionCount: 0,
+    workspaceMembershipCount: 0, projectCount: 0, datasetCount: 0, datasetVersionRecordCount: 0,
+    trainingRunCount: 0, labelStudioAccountCount: 0, legacyAnnotationCount: 0, modelAppResourceCount: 1,
+  };
+  actions.impact.mockResolvedValue({ ok: true, workspaceMemberships: 0, projects: 0, datasets: 0, runs: 0, modelApps: 0, totalBytes: 0, activeJobs: [{ run_slug: 'app-job', status: 'running' }] });
+  render(<AdminUsersClient currentUserId="admin" users={[user]} initialSearch="" limit={20} offset={0} total={1} />);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
+  expect(await screen.findByText(/Manage data for requester@example.test/)).toBeTruthy();
+  expect(actions.remove).not.toHaveBeenCalled();
+});

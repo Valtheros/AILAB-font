@@ -38,8 +38,8 @@ function statusLabel(value: string, thai: boolean) {
 
 async function loadEvaluations(runSlug: string, thai: boolean, signal?: AbortSignal): Promise<Evaluation[]> {
   const response = await fetch(`${API}/api/runs/${encodeURIComponent(runSlug)}/evaluations`, { signal });
-  if (!response.ok) throw new Error(thai ? "โหลดผลประเมินไม่สำเร็จ" : "Could not load evaluations.");
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(thai ? "โหลดผลประเมินไม่สำเร็จ" : "Could not load evaluations.");
   return data.evaluations ?? [];
 }
 
@@ -182,7 +182,7 @@ export function EvaluationPanel({ runSlug, modelType, taskType, initialJobId }: 
     try {
       key.current ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
       const response = await fetch(`${API}/api/runs/${encodeURIComponent(runSlug)}/evaluations`, { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key.current }, body: JSON.stringify({ datasetVersionId: dataset, execution }) });
-      const data = await response.json(); if (!response.ok) throw new Error(data.detail || (thai ? "ส่งงานไม่สำเร็จ" : "Could not start evaluation."));
+      const data = await response.json().catch(() => null); if (!response.ok || !data) throw new Error(typeof data?.detail === "string" ? data.detail : (thai ? "ส่งงานไม่สำเร็จ" : "Could not start evaluation."));
       key.current = null; setFollowingLink(false); setLinkedUnavailable(false); setSelected(data.id); setCurrent(null);
       setEvaluations(await loadEvaluations(runSlug, thai));
     } catch (caught) { setError(caught instanceof Error ? caught.message : (thai ? "ส่งงานไม่สำเร็จ" : "Could not start evaluation.")); }
