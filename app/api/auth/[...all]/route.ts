@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { authUserExistsByEmail } from "@/lib/auth-database";
 import { authEmailSchema } from "@/lib/auth-validation";
+import { getRateLimitClientIpKey } from "@/lib/client-ip";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { toNextJsHandler } from "better-auth/next-js";
 import { type NextRequest, NextResponse } from "next/server";
@@ -8,14 +9,6 @@ import { type NextRequest, NextResponse } from "next/server";
 export const runtime = "nodejs";
 
 const handlers = toNextJsHandler(auth);
-
-function clientIp(request: NextRequest) {
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown"
-  );
-}
 
 function authErrorResponse({
   code,
@@ -69,13 +62,16 @@ async function readEmailFromRequest(request: NextRequest) {
 }
 
 async function rejectDuplicateSignupEmail(request: NextRequest) {
-  const ipLimit = await checkRateLimit({
-    key: `signup-email:ip:${clientIp(request)}`,
-    max: 10,
-    windowMs: 60_000,
-  });
-  if (ipLimit.limited) {
-    return rateLimitResponse(ipLimit.retryAfter);
+  const clientIpKey = getRateLimitClientIpKey(request);
+  if (clientIpKey) {
+    const ipLimit = await checkRateLimit({
+      key: `signup-email:ip:${clientIpKey}`,
+      max: 10,
+      windowMs: 60_000,
+    });
+    if (ipLimit.limited) {
+      return rateLimitResponse(ipLimit.retryAfter);
+    }
   }
 
   const email = await readEmailFromRequest(request);
@@ -149,7 +145,7 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  if (url.pathname.endsWith("/api/auth/sign-up/email")) {
+  if (path.endsWith("/api/auth/sign-up/email")) {
     const duplicateResponse = await rejectDuplicateSignupEmail(request);
     if (duplicateResponse) {
       return duplicateResponse;

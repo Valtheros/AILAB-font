@@ -113,8 +113,8 @@ function TasksWorkspace() {
     setLoading(true);
     try {
       const response = await fetch(`${API_URL}/api/tasks`, { cache: "no-store" });
-      if (!response.ok) throw new Error("Task service is unavailable");
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) throw new Error(typeof data?.detail === "string" ? data.detail : "Task service is unavailable");
       setTasks(data.tasks ?? []);
       setError("");
     } catch (caught) {

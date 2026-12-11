@@ -253,10 +253,10 @@ function DatasetWorkspace() {
     setIsLoading(true);
     try {
       const response = await fetch(`${API_URL}/api/datasets`);
-      if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
         throw new Error(`Dataset service returned ${response.status}`);
       }
-      const data = await response.json();
       setDatasets(data.datasets ?? []);
       setLoadError("");
     } catch (error) {
@@ -467,8 +467,8 @@ function DatasetWorkspace() {
     setDeleteError("");
     try {
       const response = await fetch(`${API_URL}/api/datasets/${encodeURIComponent(dataset.name)}/impact`, { cache: "no-store" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.detail || "Could not check dataset usage.");
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result) throw new Error(typeof result?.detail === "string" ? result.detail : "Could not check dataset usage.");
       if (request === deleteRequest.current) setDeleteImpact(result);
     } catch (error) {
       if (request === deleteRequest.current) setDeleteError(error instanceof Error ? error.message : "Could not check dataset usage.");

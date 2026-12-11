@@ -74,6 +74,7 @@ export type AdminUserRow = {
   trainingRunCount: number;
   labelStudioAccountCount: number;
   legacyAnnotationCount: number;
+  modelAppResourceCount?: number;
 };
 
 type AdminUsersClientProps = {
@@ -126,7 +127,8 @@ function userDeleteImpactTotal(user: AdminUserRow) {
     (user.datasetVersionRecordCount ?? 0) +
     user.trainingRunCount +
     user.labelStudioAccountCount +
-    user.legacyAnnotationCount
+    user.legacyAnnotationCount +
+    (user.modelAppResourceCount ?? 0)
   );
 }
 

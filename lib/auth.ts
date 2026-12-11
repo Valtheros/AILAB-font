@@ -9,6 +9,7 @@ import {
 import { authDatabasePool } from "@/lib/auth-database";
 import { getMicrosoftAuthConfig } from "@/lib/microsoft-auth";
 import { authEmailSchema } from "@/lib/auth-validation";
+import { parseTrustedProxies } from "@/lib/client-ip";
 
 const appUrl =
   process.env.BETTER_AUTH_URL ??
@@ -24,9 +25,7 @@ const trustedOrigins = (
   .filter(Boolean);
 
 const secret = process.env.BETTER_AUTH_SECRET ?? "dev-only-change-me-in-production";
-const trustedProxies = (process.env.TRUSTED_PROXY_IPS ?? "")
-  .split(/[\s,]+/)
-  .filter(Boolean);
+const trustedProxies = parseTrustedProxies();
 const googleClientId = process.env.GOOGLE_CLIENT_ID;
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
 const isProductionBuild = process.env.NEXT_PHASE === "phase-production-build";
@@ -129,10 +128,13 @@ export const auth = betterAuth({
     }
   } },
   hooks: { before: createAuthMiddleware(async ctx => {
-    if (ctx.path !== "/link-social" || ctx.body?.provider !== "microsoft") return;
+    if (ctx.path !== "/link-social") return;
     const session = await getSessionFromCtx(ctx);
     if (!session?.user.emailVerified) throw new APIError("FORBIDDEN", {
-      code: "EMAIL_NOT_VERIFIED", message: "Verify your AILAB email before linking Microsoft.",
+      code: "EMAIL_NOT_VERIFIED", message: "Verify your AILAB email before linking a social account.",
+    });
+    if ("banned" in session.user && session.user.banned) throw new APIError("FORBIDDEN", {
+      code: "BANNED_USER", message: "Banned accounts cannot link social accounts.",
     });
   }) },
   trustedOrigins,

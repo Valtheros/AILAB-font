@@ -2,17 +2,10 @@ import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { authUserExistsByEmail } from "@/lib/auth-database";
 import { forgotPasswordRequestSchema } from "@/lib/auth-validation";
+import { getRateLimitClientIpKey } from "@/lib/client-ip";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
-
-function clientIp(request: NextRequest) {
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown"
-  );
-}
 
 function rateLimitResponse(retryAfter: number) {
   return NextResponse.json(
@@ -30,13 +23,16 @@ function rateLimitResponse(retryAfter: number) {
 }
 
 export async function POST(request: NextRequest) {
-  const ipLimit = await checkRateLimit({
-    key: `password-reset-email:ip:${clientIp(request)}`,
-    max: 10,
-    windowMs: 60_000,
-  });
-  if (ipLimit.limited) {
-    return rateLimitResponse(ipLimit.retryAfter);
+  const clientIpKey = getRateLimitClientIpKey(request);
+  if (clientIpKey) {
+    const ipLimit = await checkRateLimit({
+      key: `password-reset-email:ip:${clientIpKey}`,
+      max: 10,
+      windowMs: 60_000,
+    });
+    if (ipLimit.limited) {
+      return rateLimitResponse(ipLimit.retryAfter);
+    }
   }
 
   const body = await request.json().catch(() => null);
@@ -60,10 +56,17 @@ export async function POST(request: NextRequest) {
 
   const exists = await authUserExistsByEmail(result.data.email);
   if (exists) {
-    await auth.api.requestPasswordResetEmailOTP({
-      body: { email: result.data.email },
-      headers: request.headers,
-    });
+    // Dispatch asynchronously so response timing does not reveal whether the email exists.
+    void Promise.resolve()
+      .then(() =>
+        auth.api.requestPasswordResetEmailOTP({
+          body: { email: result.data.email },
+          headers: request.headers,
+        })
+      )
+      .catch((error) => {
+        console.error("[password-reset] Failed to send reset OTP email:", error);
+      });
   }
 
   return NextResponse.json({ accepted: true });
