@@ -129,6 +129,10 @@ export function EvaluationPanel({ runSlug, modelType, taskType, initialJobId }: 
     setEvaluations(data);
     const linked = initialJobId ? data.find((item) => item.jobId === initialJobId) : undefined;
     setLinkedUnavailable(Boolean(followingLink && initialJobId && !linked));
+    if (!data.length || (followingLink && !linked)) {
+      imageRequest.current++;
+      setCurrent(null); setImages([]); setImage(null); setDetail(null); setImageListError("");
+    }
     setSelected((previous) => followingLink ? (linked?.id ?? "") : (data.some((item) => item.id === previous) ? previous : data[0]?.id ?? ""));
   }, [followingLink, initialJobId]);
   const refresh = useCallback(async () => {
@@ -158,7 +162,7 @@ export function EvaluationPanel({ runSlug, modelType, taskType, initialJobId }: 
     return () => controller.abort();
   }, [modelType]);
   useEffect(() => {
-    if (!selected) { setCurrent(null); setImages([]); setImage(null); return; }
+    if (!selected) return;
     const controller = new AbortController();
     fetch(`${API}/api/evaluations/${selected}`, { signal: controller.signal }).then((response) => response.ok ? response.json() : Promise.reject()).then((data) => { if (!controller.signal.aborted) setCurrent(data); }).catch(() => { if (!controller.signal.aborted) setError(thai ? "โหลดรายละเอียดไม่สำเร็จ" : "Could not load evaluation details."); });
     return () => controller.abort();

@@ -29,6 +29,29 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+test('a refreshed page resumes the reserved import without a ZIP or upload token', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    datasets: [], pendingImports: [{ id: 'saved', name: 'pictures-v2', canCancel: false }],
+  }));
+  render(<DatasetPage />);
+  const resume = await screen.findByRole('button', { name: 'นำเข้าต่อ' });
+  expect(screen.queryByText('ยกเลิกการนำเข้า')).toBeNull();
+  fireEvent.click(resume);
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/datasets/import'),
+    expect.objectContaining({ method: 'POST', body: JSON.stringify({ importId: 'saved' }) })));
+});
+
+test('discarding staged data requires confirmation', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    datasets: [], pendingImports: [{ id: 'saved', name: 'pictures-v2', canCancel: true }],
+  }));
+  render(<DatasetPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'ยกเลิกการนำเข้า' }));
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+  fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันการยกเลิก' }));
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/datasets/imports/saved'), { method: 'DELETE' });
+});
+
 test('a matching dataset is offered as a new version and submitted explicitly', async () => {
   render(<DatasetPage />);
   await screen.findByText('pictures · v1');

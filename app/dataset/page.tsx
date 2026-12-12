@@ -189,9 +189,15 @@ export default function DatasetPage() {
   return <MainLayout><DatasetWorkspace /></MainLayout>;
 }
 
+type PendingImport = { id: string; name: string; canCancel: boolean };
+
 function DatasetWorkspace() {
   const { t, language } = useLanguage();
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [pendingImports, setPendingImports] = useState<PendingImport[]>([]);
+  const [discard, setDiscard] = useState<PendingImport | null>(null);
+  const [recovering, setRecovering] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadStage, setUploadStage] = useState<"uploading" | "inspecting" | "importing">("uploading");
@@ -252,16 +258,18 @@ function DatasetWorkspace() {
   const fetchDatasets = useCallback(async () => {
     setIsLoading(true);
     try {
-      const response = await fetch(`${API_URL}/api/datasets`);
+      const response = await fetch(`${API_URL}/api/datasets?includePending=true`, { cache: "no-store" });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data) {
         throw new Error(`Dataset service returned ${response.status}`);
       }
       setDatasets(data.datasets ?? []);
+      setPendingImports(data.pendingImports ?? []);
       setLoadError("");
     } catch (error) {
       console.error("Failed to fetch datasets:", error);
       setDatasets([]);
+      setPendingImports([]);
       setLoadError(
         `Dataset service unavailable. ${t("common.backendReachable")}`,
       );
@@ -437,6 +445,30 @@ function DatasetWorkspace() {
     }
   };
 
+  const recoverImport = async (item: PendingImport, cancel = false) => {
+    setDiscard(null);
+    setRecovering(item.id);
+    setRecoveryError("");
+    try {
+      const response = cancel
+        ? await fetch(`${API_URL}/api/datasets/imports/${item.id}`, { method: "DELETE" })
+        : await fetch(`${API_URL}/api/datasets/import`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ importId: item.id }),
+          });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(typeof result?.detail === "string" ? result.detail : "");
+      }
+    } catch (error) {
+      setRecoveryError((error instanceof Error && error.message) ||
+        (language === "th" ? "ดำเนินการไม่สำเร็จ กรุณาลองอีกครั้ง" : "Could not update this import. Please retry."));
+    } finally {
+      await fetchDatasets();
+      setRecovering(null);
+    }
+  };
+
   const handleDelete = async (datasetName: string) => {
     try {
       const response = await fetch(
@@ -498,6 +530,38 @@ function DatasetWorkspace() {
             </>
           }
         />
+
+        {recoveryError && <p role="alert" className="break-words text-sm text-destructive">{recoveryError}</p>}
+        {pendingImports.length > 0 && (
+          <section className="space-y-2 border-b pb-4">
+            <h2 className="font-semibold">{language === "th" ? "นำเข้ายังไม่เสร็จ" : "Unfinished imports"}</h2>
+            {pendingImports.map(item => (
+              <div key={item.id} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-auto break-all text-sm">{item.name}</span>
+                <Button size="sm" disabled={isUploading || !!recovering} onClick={() => recoverImport(item)}>
+                  <RotateCcw className={recovering === item.id ? "animate-spin" : ""} />
+                  {language === "th" ? "นำเข้าต่อ" : "Resume import"}
+                </Button>
+                {item.canCancel && <Button variant="outline" size="sm" disabled={isUploading || !!recovering} onClick={() => setDiscard(item)}>
+                  <X />{language === "th" ? "ยกเลิกการนำเข้า" : "Cancel import"}
+                </Button>}
+              </div>
+            ))}
+          </section>
+        )}
+        <Dialog open={!!discard} onOpenChange={open => { if (!open) setDiscard(null); }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{language === "th" ? "ยกเลิกการนำเข้า?" : "Cancel import?"}</DialogTitle>
+              <DialogDescription className="break-all">{discard?.name}</DialogDescription>
+            </DialogHeader>
+            <p className="text-sm">{language === "th" ? "ไฟล์ชั่วคราวจะถูกลบ หากต้องการนำเข้าอีกครั้งต้องอัปโหลด ZIP ใหม่ เวอร์ชันก่อนหน้าจะไม่ถูกลบ" : "Temporary files will be removed. You will need to upload the ZIP again. Previous versions are unaffected."}</p>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDiscard(null)}>{language === "th" ? "กลับ" : "Back"}</Button>
+              <Button variant="destructive" onClick={() => discard && recoverImport(discard, true)}>{language === "th" ? "ยืนยันการยกเลิก" : "Confirm cancellation"}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <section className="grid gap-4 xl:grid-cols-[1.1fr_.9fr]">
           <Card>

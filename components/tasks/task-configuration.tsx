@@ -138,7 +138,7 @@ export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState
   const datasetsForModel = useMemo(() => datasets.filter((dataset) => compatible(dataset, selectedModel, selectedTask.id)), [datasets, selectedModel, selectedTask.id]);
   const selectedDataset = datasetsForModel.find((dataset) => dataset.name === config.datasetName);
   const labelSchema = selectedDataset?.labelSchema;
-  const datasetControlsMasks = selectedModel.id === 'deeplabv3plus' && labelSchema?.origin === 'label_studio' && Number.isInteger(labelSchema.numClasses) && Number(labelSchema.numClasses) > 0;
+  const datasetControlsMasks = selectedModel.id === 'deeplabv3plus' && (labelSchema?.origin === 'label_studio' || labelSchema?.origin === 'coco') && Number.isInteger(labelSchema.numClasses) && Number(labelSchema.numClasses) > 0;
   const maskIds = selectedDataset?.maskClassIds;
   const requiredMaskClasses = maskIds ? Math.max(0, ...maskIds.filter(id => id !== Number(config.params.ignore_index ?? 255))) + 1 : undefined;
   const fieldErrors = parameterErrors(catalog, selectedModel, config, language === 'th', datasetControlsMasks ? Number(labelSchema?.numClasses) : undefined, requiredMaskClasses);
@@ -214,6 +214,10 @@ export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState
     onChange(next);
   };
   const chooseDataset = (dataset: Dataset) => {
+    if (selectedModel.id === 'deeplabv3plus' && dataset.labelSchema?.origin === 'coco' && dataset.labelSchema.numClasses) {
+      onChange({ ...config, datasetName: dataset.name, params: { ...config.params, num_classes: dataset.labelSchema.numClasses, ignore_index: 255 } });
+      return;
+    }
     if (selectedModel.id === 'deeplabv3plus' && dataset.maskClassIds && dataset.labelSchema?.origin !== 'label_studio') {
       const ignored = Number(config.params.ignore_index ?? 255);
       const minimum = Math.max(0, ...dataset.maskClassIds.filter(id => id !== ignored)) + 1;
