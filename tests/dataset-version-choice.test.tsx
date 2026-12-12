@@ -74,3 +74,98 @@ test('a matching dataset is offered as a new version and submitted explicitly', 
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ uploadToken: 'token', collectionId: 'collection-1' });
   });
 });
+
+test('Clear discards the staged upload on backend without touching pendingImports, and is disabled while importing', async () => {
+  let resolveImport!: (value: unknown) => void;
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    if (String(input).includes('/api/datasets/staged-uploads/')) {
+      return Response.json({ ok: true, discarded: true });
+    }
+    if (String(input).endsWith('/api/datasets/import')) {
+      return new Promise((resolve) => { resolveImport = resolve; });
+    }
+    return Response.json({
+      datasets: [],
+      pendingImports: [{ id: 'pending-1', name: 'unfinished-ds', canCancel: true }],
+    });
+  }));
+
+  render(<DatasetPage />);
+  expect(await screen.findByText('unfinished-ds')).toBeTruthy();
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [new File(['zip'], 'first.zip')] } });
+  act(() => {
+    MockRequest.request.responseText = JSON.stringify({
+      dataset_name: 'first', uploadToken: 'tok-1',
+      profile: { source_format: 'coco', canonical_task: 'detection', normalized_formats: [], image_count: 1, classes: [] },
+    });
+    MockRequest.request.dispatchEvent(new Event('load'));
+    MockRequest.request.dispatchEvent(new Event('loadend'));
+  });
+
+  const clearButton = await screen.findByRole('button', { name: 'ล้าง' }) as HTMLButtonElement;
+  fireEvent.click(clearButton);
+  await waitFor(() => {
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/datasets/staged-uploads/tok-1'), expect.objectContaining({ method: 'DELETE' }));
+  });
+  expect(screen.getByText('unfinished-ds')).toBeTruthy();
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/api/datasets/imports/pending-1'))).toBe(false);
+
+  // Stage again, start import, verify Clear is disabled during in-flight import.
+  fireEvent.change(input, { target: { files: [new File(['zip'], 'second.zip')] } });
+  act(() => {
+    MockRequest.request.responseText = JSON.stringify({
+      dataset_name: 'second', uploadToken: 'tok-2',
+      profile: { source_format: 'coco', canonical_task: 'detection', normalized_formats: [], image_count: 1, classes: [] },
+    });
+    MockRequest.request.dispatchEvent(new Event('load'));
+    MockRequest.request.dispatchEvent(new Event('loadend'));
+  });
+  const importButton = await screen.findByRole('button', { name: 'Import dataset' });
+  fireEvent.click(importButton);
+  expect(((await screen.findByRole('button', { name: 'ล้าง' })) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => {
+    resolveImport({ ok: true, text: async () => JSON.stringify({ dataset_name: 'second', tasks: [] }) });
+  });
+});
+
+test('replacing a ZIP discards the previous staged upload token before inspecting the new ZIP', async () => {
+  const order: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    if (String(input).includes('/api/datasets/staged-uploads/') && init?.method === 'DELETE') {
+      order.push(`delete:${String(input).split('/').pop()}`);
+      return Response.json({ ok: true, discarded: true });
+    }
+    return Response.json({ datasets: [] });
+  }));
+  const origOpen = MockRequest.prototype.open;
+  MockRequest.prototype.open = function (...args: unknown[]) {
+    order.push(`open:${String(args[1]).replace(/^\/api\/backend/, '')}`);
+    return origOpen.apply(this, args as never);
+  };
+
+  try {
+    render(<DatasetPage />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['zip'], 'a.zip')] } });
+    act(() => {
+      MockRequest.request.responseText = JSON.stringify({
+        dataset_name: 'a', uploadToken: 'tok-a',
+        profile: { source_format: 'coco', canonical_task: 'detection', normalized_formats: [], image_count: 1, classes: [] },
+      });
+      MockRequest.request.dispatchEvent(new Event('load'));
+      MockRequest.request.dispatchEvent(new Event('loadend'));
+    });
+    await screen.findByRole('button', { name: 'Import dataset' });
+
+    fireEvent.change(input, { target: { files: [new File(['zip'], 'b.zip')] } });
+    await waitFor(() => expect(order).toEqual([
+      'open:/api/datasets/inspect-upload',
+      'delete:tok-a',
+      'open:/api/datasets/inspect-upload',
+    ]));
+  } finally {
+    MockRequest.prototype.open = origOpen;
+  }
+});

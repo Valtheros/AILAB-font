@@ -20,9 +20,37 @@ type ClassMetrics = { name: string; support?: number; pixels?: number; precision
 type Metrics = { accuracy?: number | null; pixelAccuracy?: number | null; meanIoU?: number | null; map?: number | null; map50?: number | null; classes?: ClassMetrics[]; boxes?: Metrics; masks?: Metrics };
 type Report = { status: string; metrics?: Metrics | null; evaluated: number; skipped: number; sourceVerified?: boolean; checkpointSha256?: string; datasetContentSha256?: string | null; classMapping?: Record<string, string | number> };
 type Evaluation = { id: string; jobId?: string | null; status: string; origin: string; datasetName: string; datasetVersion?: number | null; error?: string | null; report?: Report; createdAt: string };
-type ImageSummary = { ordinal: number; filename: string; outcome: string; score?: number | null; fp_count: number; fn_count: number };
+type DetectionCounts = { tp: number; fp: number; fn: number };
+type ImageOutcome = "correct" | "incorrect" | "error";
+type ImageSummary = {
+  ordinal: number;
+  filename: string;
+  outcome: string;
+  score?: number | null;
+  fp_count: number;
+  fn_count: number;
+  boxCounts?: DetectionCounts | null;
+  maskCounts?: DetectionCounts | null;
+  boxOutcome?: ImageOutcome | null;
+  maskOutcome?: ImageOutcome | null;
+};
 type Box = { bbox: number[]; category_id: number; score?: number };
-type ImageDetail = { actual?: string | Box[]; predicted?: string; predictions?: Box[]; confidence?: number; width?: number; height?: number; actualMask?: string; predictedMask?: string; error?: string };
+type ImageDetail = {
+  actual?: string | Box[];
+  predicted?: string;
+  predictions?: Box[];
+  confidence?: number;
+  width?: number;
+  height?: number;
+  actualMask?: string;
+  predictedMask?: string;
+  counts?: DetectionCounts | null;
+  boxCounts?: DetectionCounts | null;
+  maskCounts?: DetectionCounts | null;
+  boxOutcome?: ImageOutcome | null;
+  maskOutcome?: ImageOutcome | null;
+  error?: string;
+};
 
 function percent(value: number | null | undefined) { return value == null ? "—" : `${(value * 100).toFixed(2)}%`; }
 function statusLabel(value: string, thai: boolean) {
@@ -88,24 +116,67 @@ function MaskPreview({ source, mask, label }: { source: string; mask: string; la
   return <figure className="min-w-0"><figcaption className="mb-1 text-sm font-medium">{label}</figcaption><canvas ref={canvas} className="h-auto max-w-full border" aria-label={label} /></figure>;
 }
 
+function countSummary(label: string, outcome: ImageOutcome | null | undefined, counts: DetectionCounts | null | undefined, thai: boolean) {
+  if (!outcome && !counts) return null;
+  const ok = outcome === "correct" || (!outcome && counts && counts.fp === 0 && counts.fn === 0);
+  const stateText = ok ? (thai ? "ถูก" : "OK") : (thai ? "ผิด" : "Err");
+  return (
+    <span className={ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
+      {label} {stateText}
+      {counts ? ` (FP ${counts.fp}, FN ${counts.fn})` : ""}
+    </span>
+  );
+}
+
 function ImageReview({ evaluationId, summary, detail, classes, thai }: { evaluationId: string; summary: ImageSummary; detail: ImageDetail; classes: ClassMetrics[]; thai: boolean }) {
   const base = `${API}/api/evaluations/${evaluationId}/images/${summary.ordinal}`;
   const source = `${base}/source`;
+  const hasMasks = Boolean(detail.actualMask && detail.predictedMask);
+  const hasBoxes = Array.isArray(detail.actual);
+  const [viewMode, setViewMode] = useState<"both" | "masks" | "boxes">("both");
+  const showMasks = hasMasks && (!hasBoxes || viewMode !== "boxes");
+  const showBoxes = hasBoxes && (!hasMasks || viewMode !== "masks");
+  const boxCounts = detail.boxCounts ?? summary.boxCounts;
+  const maskCounts = detail.maskCounts ?? summary.maskCounts;
+  const boxOutcome = detail.boxOutcome ?? summary.boxOutcome;
+  const maskOutcome = detail.maskOutcome ?? summary.maskOutcome;
   const boxes = (items: Box[], color: string) => items.map((item, index) => <rect key={`${color}-${index}`} x={item.bbox[0]} y={item.bbox[1]} width={item.bbox[2]} height={item.bbox[3]} fill="none" stroke={color} strokeWidth={Math.max((detail.width || 1) / 300, 1)} />);
   return <div className="space-y-3 border-t pt-4">
-    <h4 className="break-all font-medium">{summary.filename}</h4>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="break-all font-medium">{summary.filename}</h4>
+      {hasMasks && hasBoxes && (
+        <div role="group" aria-label={thai ? "มุมมองการตรวจภาพ" : "Image review mode"} className="flex flex-wrap gap-1">
+          {([
+            ["both", thai ? "ทั้ง Mask และกรอบ" : "Masks & Boxes"],
+            ["masks", "Masks"],
+            ["boxes", thai ? "กรอบ (Box)" : "Boxes"],
+          ] as const).map(([mode, label]) => (
+            <Button key={mode} type="button" size="sm" variant={viewMode === mode ? "default" : "outline"} onClick={() => setViewMode(mode)}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+    {(boxCounts || maskCounts || boxOutcome || maskOutcome) && (
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        {countSummary(thai ? "กรอบ (Box)" : "Box", boxOutcome, boxCounts, thai)}
+        {countSummary("Mask", maskOutcome, maskCounts, thai)}
+      </div>
+    )}
     {detail.error ? <p className="text-sm text-destructive">{detail.error}</p> : <>
       {typeof detail.actual === "string" && <p className="text-sm">{thai ? "จริง" : "Actual"}: <strong>{detail.actual}</strong> · {thai ? "ทำนาย" : "Predicted"}: <strong>{detail.predicted}</strong> {detail.confidence != null && `(${percent(detail.confidence)})`}</p>}
-      {detail.actualMask && detail.predictedMask ? <div className="grid gap-4 sm:grid-cols-2">
-        <MaskPreview source={source} mask={`${base}/masks/actual`} label={thai ? "ข้อมูลจริง" : "Ground truth"} />
-        <MaskPreview source={source} mask={`${base}/masks/predicted`} label={thai ? "คำทำนาย" : "Prediction"} />
-      </div> : <figure className="relative inline-block max-w-full">
+      {showMasks && <div className="grid gap-4 sm:grid-cols-2">
+        <MaskPreview source={source} mask={`${base}/masks/actual`} label={thai ? "ข้อมูลจริง (Mask)" : "Ground truth (Mask)"} />
+        <MaskPreview source={source} mask={`${base}/masks/predicted`} label={thai ? "คำทำนาย (Mask)" : "Prediction (Mask)"} />
+      </div>}
+      {showBoxes && <figure className="relative inline-block max-w-full">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={source} alt={summary.filename} className="block max-h-[520px] max-w-full object-contain" />
         {Array.isArray(detail.actual) && detail.width && detail.height && <svg aria-label={thai ? "กรอบจริงสีเขียว กรอบทำนายสีฟ้า" : "Ground truth in green, predictions in blue"} className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${detail.width} ${detail.height}`} preserveAspectRatio="none">{boxes(detail.actual, "#4ade80")}{boxes((detail.predictions || []).filter((item) => (item.score ?? 0) >= .25), "#38bdf8")}</svg>}
       </figure>}
-      {detail.actualMask && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">{classes.map((item, index) => <span key={item.name} className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5" style={{ backgroundColor: COLORS[index % COLORS.length] }} />{item.name}</span>)}</div>}
-      {Array.isArray(detail.actual) && <p className="text-xs text-muted-foreground">{thai ? "เขียว: ข้อมูลจริง · ฟ้า: คำทำนาย confidence ≥ 0.25" : "Green: ground truth · Blue: predictions with confidence ≥ 0.25"}</p>}
+      {showMasks && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">{classes.map((item, index) => <span key={item.name} className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5" style={{ backgroundColor: COLORS[index % COLORS.length] }} />{item.name}</span>)}</div>}
+      {showBoxes && <p className="text-xs text-muted-foreground">{thai ? "เขียว: ข้อมูลจริง · ฟ้า: คำทำนาย confidence ≥ 0.25" : "Green: ground truth · Blue: predictions with confidence ≥ 0.25"}</p>}
     </>}
   </div>;
 }
@@ -205,10 +276,13 @@ export function EvaluationPanel({ runSlug, modelType, taskType, initialJobId }: 
       {current.status === "no_test" && <p className="text-sm text-muted-foreground">{thai ? "ไม่มีชุดทดสอบใน dataset เวอร์ชันนี้" : "This dataset version has no test split."}</p>}
       {current.report && <p className="text-sm text-muted-foreground">{thai ? "ประเมิน" : "Evaluated"}: {current.report.evaluated} · {thai ? "ข้าม" : "Skipped"}: {current.report.skipped}{!current.report.sourceVerified && ` · ${thai ? "ไม่ยืนยันเนื้อหาชุดข้อมูลย้อนหลัง" : "Dataset contents were not historically verified"}`}</p>}
       {currentMetrics && <>{currentMetrics.boxes ? <MetricsTable data={currentMetrics.boxes} title="Bounding boxes" thai={thai} /> : <MetricsTable data={currentMetrics} title={thai ? "ผลรวม" : "Results"} thai={thai} />}{currentMetrics.masks && <MetricsTable data={currentMetrics.masks} title="Instance masks" thai={thai} />}</>}
-      {["completed", "partial"].includes(current.status) && <section className="space-y-3 border-t pt-4"><div className="flex flex-wrap items-center gap-3"><h4 className="font-medium">{thai ? "ตรวจภาพ" : "Review images"}</h4><Select value={filter} onValueChange={(value) => { setFilter(value); setOffset(0); setImage(null); }}><SelectTrigger className="w-48"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{thai ? "ทั้งหมด" : "All"}</SelectItem><SelectItem value="incorrect">{thai ? "ทำนายผิด" : "Incorrect"}</SelectItem><SelectItem value="error">{thai ? "ข้าม" : "Skipped"}</SelectItem>{(taskType === "object_detection" || modelType === "mask_rcnn") && <><SelectItem value="fp">False positive</SelectItem><SelectItem value="fn">False negative</SelectItem></>}</SelectContent></Select><span className="text-sm text-muted-foreground">{total} {thai ? "ภาพ" : "images"}</span></div>
-        <div className="divide-y border-y">{images.map((item) => <button type="button" key={item.ordinal} onClick={() => void inspect(item)} className="flex w-full items-center justify-between gap-3 p-2 text-left text-sm hover:bg-accent"><span className="break-all">{item.filename}</span><span className="shrink-0 text-muted-foreground">{modelType === "deeplabv3plus" && item.score != null ? `IoU ${percent(item.score)}` : statusLabel(item.outcome, thai)}</span></button>)}</div>
+      {["completed", "partial"].includes(current.status) && <section className="space-y-3 border-t pt-4"><div className="flex flex-wrap items-center gap-3"><h4 className="font-medium">{thai ? "ตรวจภาพ" : "Review images"}</h4><Select value={filter} onValueChange={(value) => { setFilter(value); setOffset(0); setImage(null); }}><SelectTrigger className="w-48"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{thai ? "ทั้งหมด" : "All"}</SelectItem><SelectItem value="incorrect">{thai ? "ทำนายผิด" : "Incorrect"}</SelectItem><SelectItem value="error">{thai ? "ข้าม" : "Skipped"}</SelectItem>{(taskType === "object_detection" || modelType === "mask_rcnn") && <><SelectItem value="fp">False positive</SelectItem><SelectItem value="fn">False negative</SelectItem></>}{modelType === "mask_rcnn" && <><SelectItem value="mask_incorrect">{thai ? "Mask ผิดพลาด" : "Mask incorrect"}</SelectItem><SelectItem value="box_incorrect">{thai ? "กรอบ (Box) ผิดพลาด" : "Box incorrect"}</SelectItem></>}</SelectContent></Select><span className="text-sm text-muted-foreground">{total} {thai ? "ภาพ" : "images"}</span></div>
+        {modelType === "mask_rcnn" && filter === "all" && images.some((item) => item.outcome !== "error") && images.every((item) => !item.maskCounts && !item.maskOutcome) && (
+          <p className="text-xs text-muted-foreground">{thai ? "ผลประเมินก่อนหน้านี้ตรวจความถูกต้องรายภาพจากกรอบวัตถุ (Box) เท่านั้น สามารถประเมินซ้ำเพื่อดูผลผิดพลาดของ Mask รายภาพได้" : "This earlier evaluation recorded per-image correctness using bounding boxes only. Re-run evaluation to inspect per-image mask errors."}</p>
+        )}
+        <div className="divide-y border-y">{images.map((item) => <button type="button" key={item.ordinal} onClick={() => void inspect(item)} className="flex w-full flex-wrap items-center justify-between gap-3 p-2 text-left text-sm hover:bg-accent"><span className="break-all">{item.filename}</span><span className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:text-sm text-muted-foreground">{modelType === "mask_rcnn" && (item.boxOutcome || item.maskOutcome || item.boxCounts || item.maskCounts) ? <>{countSummary(thai ? "กรอบ" : "Box", item.boxOutcome, item.boxCounts, thai)}<span>·</span>{countSummary("Mask", item.maskOutcome, item.maskCounts, thai)}<span>·</span><span>{statusLabel(item.outcome, thai)}</span></> : modelType === "deeplabv3plus" && item.score != null ? `IoU ${percent(item.score)}` : statusLabel(item.outcome, thai)}</span></button>)}</div>
         <div className="flex items-center gap-2"><Button variant="outline" size="icon" onClick={() => setOffset(Math.max(0, offset - 48))} disabled={!offset} aria-label={thai ? "หน้าก่อน" : "Previous page"}><ChevronLeft className="h-4 w-4" /></Button><span className="text-sm">{total ? offset + 1 : 0}–{Math.min(offset + 48, total)} / {total}</span><Button variant="outline" size="icon" onClick={() => setOffset(offset + 48)} disabled={offset + 48 >= total} aria-label={thai ? "หน้าถัดไป" : "Next page"}><ChevronRight className="h-4 w-4" /></Button></div>
-        {image && detail && <ImageReview evaluationId={current.id} summary={image} detail={detail} classes={modelType === "deeplabv3plus" ? (currentMetrics?.classes ?? []).slice(1) : currentMetrics?.masks?.classes ?? []} thai={thai} />}
+        {image && detail && <ImageReview key={`${current.id}:${image.ordinal}`} evaluationId={current.id} summary={image} detail={detail} classes={modelType === "deeplabv3plus" ? (currentMetrics?.classes ?? []).slice(1) : currentMetrics?.masks?.classes ?? []} thai={thai} />}
       </section>}
     </div>}
     {!evaluations.length && <p className="text-sm text-muted-foreground">{thai ? "ยังไม่มีผลประเมิน" : "No evaluations yet."}</p>}

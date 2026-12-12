@@ -1,7 +1,7 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ExecutionSelector } from '@/components/tasks/execution-selector';
-import { TaskRun } from '@/components/tasks/task-run';
+import { mergeMetrics, TaskRun } from '@/components/tasks/task-run';
 import { defaultConfig, type TrainingTask } from '@/lib/trainingConfig';
 import { dictionary } from '@/lib/i18n';
 
@@ -47,4 +47,74 @@ test('completed run keeps evaluation without API or app publishing controls', as
   expect(screen.queryByText('ใช้งานผ่าน API')).toBeNull();
   expect(consoleError.mock.calls.some(([message]) => String(message).includes('same key'))).toBe(false);
   consoleError.mockRestore();
+});
+
+test('mergeMetrics never blanks or regresses epochs across SSE and REST races', () => {
+  const twoEpochs = [{ epoch: 1, 'train/loss': 0.8 }, { epoch: 2, 'train/loss': 0.5 }];
+  const threeEpochs = [...twoEpochs, { epoch: 3, 'train/loss': 0.3 }];
+  expect(mergeMetrics(twoEpochs, [])).toBe(twoEpochs);
+  expect(mergeMetrics(threeEpochs, twoEpochs)).toBe(threeEpochs);
+  expect(mergeMetrics(twoEpochs, threeEpochs)).toBe(threeEpochs);
+  const enrichedSameEpoch = [...twoEpochs.slice(0, 1), { epoch: 2, 'train/loss': 0.5, 'val/f1': 0.9 }];
+  expect(mergeMetrics(twoEpochs, enrichedSameEpoch)).toBe(enrichedSameEpoch);
+});
+
+test('TaskRun preserves streamed metrics when SSE snapshot sends empty metrics and skips polling terminal computeJob', async () => {
+  const listeners = new Map<string, Array<(event: Event) => void>>();
+  class MockEventSource {
+    addEventListener(type: string, cb: (event: Event) => void) {
+      const list = listeners.get(type) ?? [];
+      list.push(cb);
+      listeners.set(type, list);
+    }
+    close() {}
+  }
+  vi.stubGlobal('EventSource', MockEventSource);
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/api/compute/jobs/')) {
+      return new Response(JSON.stringify({ id: 'cjob-1', kind: 'train', status: 'running', requestedExecution: { mode: 'auto' } }));
+    }
+    if (url.includes('/api/metrics/')) {
+      return new Response(JSON.stringify({ metrics: [{ epoch: 1, 'train/loss': 0.9 }, { epoch: 2, 'train/loss': 0.6 }] }));
+    }
+    return new Response(JSON.stringify({ logs: 'epoch 1\n' }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  const task: TrainingTask = {
+    ...defaultConfig, id: 'task-run-1', displayName: 'Active run', status: 'running',
+    runSlug: 'active-slug', jobId: 'job-run-1', epochs: 10,
+    computeJob: { id: 'cjob-1', kind: 'train', status: 'running', requestedExecution: { mode: 'auto' } },
+  };
+  render(<TaskRun task={task} onRefresh={vi.fn(async () => {})} />);
+  await waitFor(() => expect(screen.getByText('2/10')).toBeTruthy());
+
+  // Empty SSE snapshot must not clear existing 2 epochs.
+  act(() => {
+    for (const cb of listeners.get('snapshot') ?? []) {
+      cb(new MessageEvent('snapshot', { data: JSON.stringify({ status: 'running', logs: '', metrics: [] }) }));
+    }
+  });
+  expect(screen.getByText('2/10')).toBeTruthy();
+
+  // SSE pushing epoch 4 advances progress; malformed SSE payload is safely ignored.
+  act(() => {
+    for (const cb of listeners.get('metrics') ?? []) {
+      cb(new MessageEvent('metrics', { data: JSON.stringify({ metrics: [{ epoch: 4, 'train/loss': 0.2 }] }) }));
+      cb(new MessageEvent('metrics', { data: '{malformed-json' }));
+    }
+  });
+  expect(screen.getByText('4/10')).toBeTruthy();
+
+  // Terminal computeJob skips initial /api/compute/jobs poll.
+  cleanup();
+  fetchMock.mockClear();
+  const completedTask: TrainingTask = {
+    ...task, status: 'completed',
+    computeJob: { id: 'cjob-2', kind: 'train', status: 'completed', requestedExecution: { mode: 'auto' } },
+  };
+  render(<TaskRun task={completedTask} onRefresh={vi.fn(async () => {})} />);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/compute/jobs/'))).toBe(false);
 });

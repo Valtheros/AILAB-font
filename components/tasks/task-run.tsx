@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ChartLine, CircleGauge, Download, Sparkles, Square, Target, Terminal, Trophy } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,25 @@ function number(row: MetricRow | undefined, key: string) {
   return value !== "" && value != null && Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function maxEpoch(rows: MetricRow[]) {
+  let highest = -Infinity;
+  for (const row of rows) {
+    const value = number(row, "epoch");
+    if (value !== undefined && value > highest) highest = value;
+  }
+  return highest;
+}
+
+export function mergeMetrics(current: MetricRow[], incoming: MetricRow[] | null | undefined): MetricRow[] {
+  if (!incoming || incoming.length === 0) return current;
+  if (current.length === 0) return incoming;
+  const currentEpoch = maxEpoch(current);
+  const incomingEpoch = maxEpoch(incoming);
+  if (incomingEpoch > currentEpoch) return incoming;
+  if (incomingEpoch < currentEpoch) return current;
+  return incoming.length >= current.length ? incoming : current;
+}
+
 function bytes(size: number) {
   if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
   if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`;
@@ -49,25 +68,28 @@ export function TaskRun({ task, onRefresh }: { task: TrainingTask; onRefresh: ()
   const computeAvailability = useComputeAvailability(computeJob?.status === 'queued');
   const queuedReadiness = computeJob?.status === 'queued' ? executionReadiness(computeJob.requestedExecution, computeAvailability) : null;
   const computeJobId = task.computeJob?.id;
+  const computeJobActive = task.computeJob ? computeActive(task.computeJob) : false;
   useEffect(() => {
-    if (!computeJobId) return;
+    if (!computeJobId || !computeJobActive) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
         const response = await fetch(`${API_URL}/api/compute/jobs/${computeJobId}`, { signal: controller.signal });
         if (response.ok) {
-          const current = await response.json();
+          const current = await response.json().catch(() => null);
           if (controller.signal.aborted) return;
-          setComputeJob(current);
-          if (!computeActive(current)) return;
+          if (current && typeof current === "object" && "status" in current) {
+            setComputeJob(current);
+            if (!computeActive(current)) return;
+          }
         }
       } catch { /* Event stream continues to expose persisted train status. */ }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [computeJobId]);
+  }, [computeJobId, computeJobActive]);
   const [streamStatus, setStatus] = useState(task.status);
   const status = TERMINAL.has(task.status) ? task.status : streamStatus;
   const [logs, setLogs] = useState("");
@@ -87,43 +109,123 @@ export function TaskRun({ task, onRefresh }: { task: TrainingTask; onRefresh: ()
   }, [predictionJob]);
 
   useEffect(() => {
-    fetch(`${API_URL}/api/tasks/${encodeURIComponent(task.id)}/logs`)
-      .then((response) => response.ok ? response.json() : { logs: "" })
-      .then((data) => setLogs(data.logs ?? ""))
-      .catch(() => setLogs(""));
+    const controller = new AbortController();
+    fetch(`${API_URL}/api/tasks/${encodeURIComponent(task.id)}/logs`, { signal: controller.signal, cache: "no-store" })
+      .then((response) => (response.ok ? response.json().catch(() => null) : null))
+      .then((data) => {
+        if (!controller.signal.aborted && typeof data?.logs === "string" && data.logs.length > 0) {
+          setLogs((current) => (data.logs.length >= current.length ? data.logs : current));
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
   }, [task.id]);
+
+  const fetchRunMetrics = useCallback(async (signal?: AbortSignal): Promise<MetricRow[] | null> => {
+    if (!task.runSlug) return null;
+    try {
+      const response = await fetch(`${API_URL}/api/metrics/${encodeURIComponent(task.runSlug)}`, {
+        signal,
+        cache: "no-store",
+      });
+      if (!response.ok) return null;
+      const data = await response.json().catch(() => null);
+      return !signal?.aborted && Array.isArray(data?.metrics) ? data.metrics : null;
+    } catch {
+      return null;
+    }
+  }, [task.runSlug]);
+
   useEffect(() => {
     if (!task.runSlug) return;
-    fetch(`${API_URL}/api/metrics/${encodeURIComponent(task.runSlug)}`)
-      .then((response) => response.ok ? response.json() : { metrics: [] })
-      .then((data) => setMetrics(data.metrics ?? []))
-      .catch(() => setMetrics([]));
-  }, [task.runSlug]);
+    const controller = new AbortController();
+    void fetchRunMetrics(controller.signal).then((incoming) => {
+      if (!controller.signal.aborted && incoming) {
+        setMetrics((current) => mergeMetrics(current, incoming));
+      }
+    });
+    return () => controller.abort();
+  }, [task.runSlug, fetchRunMetrics]);
 
   // Optional held-out test result, written by the trainer only when the
   // dataset shipped a test/ split. Fetched via the existing artifact endpoint,
   // so a run without it simply 404s and no box is shown.
   useEffect(() => {
     if (!task.runSlug) return;
-    fetch(`${API_URL}/api/runs/${encodeURIComponent(task.runSlug)}/files/test_evaluation.json`)
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => setTestEval(data))
-      .catch(() => setTestEval(null));
+    const controller = new AbortController();
+    fetch(`${API_URL}/api/runs/${encodeURIComponent(task.runSlug)}/files/test_evaluation.json`, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json().catch(() => null) : null))
+      .then((data) => {
+        if (!controller.signal.aborted) setTestEval(data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTestEval(null);
+      });
+    return () => controller.abort();
   }, [task.runSlug]);
 
   useEffect(() => {
     if (!task.jobId || TERMINAL.has(task.status)) return;
+    const controller = new AbortController();
     const source = new EventSource(`${API_URL}/api/jobs/${encodeURIComponent(task.jobId)}/events`);
-    const parse = <T,>(event: Event) => JSON.parse((event as MessageEvent<string>).data) as T;
+    const parse = <T,>(event: Event): T | null => {
+      try {
+        return JSON.parse((event as MessageEvent<string>).data) as T;
+      } catch {
+        return null;
+      }
+    };
     source.addEventListener("open", () => setStreamError(""));
-    source.addEventListener("snapshot", (event) => { const data = parse<{ status: string; logs: string; metrics: MetricRow[] }>(event); setStatus(data.status); setLogs(data.logs || ""); setMetrics(data.metrics || []); });
-    source.addEventListener("log", (event) => { const data = parse<{ text: string; replace?: boolean }>(event); setLogs((current) => data.replace ? data.text : current + data.text); });
-    source.addEventListener("metrics", (event) => setMetrics(parse<{ metrics: MetricRow[] }>(event).metrics || []));
-    source.addEventListener("status", (event) => setStatus(parse<{ status: string }>(event).status));
-    source.addEventListener("end", (event) => { setStatus(parse<{ status: string }>(event).status); source.close(); void onRefresh(); });
+    source.addEventListener("snapshot", (event) => {
+      const data = parse<{ status?: string; logs?: string; metrics?: MetricRow[] }>(event);
+      if (!data) return;
+      if (data.status) setStatus(data.status);
+      if (typeof data.logs === "string" && data.logs.length > 0) {
+        setLogs((current) => (data.logs!.length >= current.length ? data.logs! : current));
+      }
+      if (Array.isArray(data.metrics) && data.metrics.length > 0) {
+        setMetrics((current) => mergeMetrics(current, data.metrics));
+      } else if (task.runSlug) {
+        void fetchRunMetrics(controller.signal).then((incoming) => {
+          if (!controller.signal.aborted && incoming) {
+            setMetrics((current) => mergeMetrics(current, incoming));
+          }
+        });
+      }
+    });
+    source.addEventListener("log", (event) => {
+      const data = parse<{ text?: string; replace?: boolean }>(event);
+      if (!data || typeof data.text !== "string") return;
+      setLogs((current) => (data.replace ? data.text! : current + data.text!));
+    });
+    source.addEventListener("metrics", (event) => {
+      const data = parse<{ metrics?: MetricRow[] }>(event);
+      if (data?.metrics) setMetrics((current) => mergeMetrics(current, data.metrics));
+    });
+    source.addEventListener("status", (event) => {
+      const data = parse<{ status?: string }>(event);
+      if (data?.status) setStatus(data.status);
+    });
+    const onEnd = (event: Event) => {
+      const data = parse<{ status?: string; metrics?: MetricRow[] }>(event);
+      if (data?.status) setStatus(data.status);
+      if (data?.metrics) setMetrics((current) => mergeMetrics(current, data.metrics));
+      source.close();
+      void fetchRunMetrics(controller.signal).then((incoming) => {
+        if (!controller.signal.aborted && incoming) {
+          setMetrics((current) => mergeMetrics(current, incoming));
+        }
+      });
+      void onRefresh();
+    };
+    source.addEventListener("end", onEnd);
+    source.addEventListener("done", onEnd);
     source.onerror = () => setStreamError("Live updates reconnecting...");
-    return () => source.close();
-  }, [task.jobId, task.status, onRefresh]);
+    return () => {
+      controller.abort();
+      source.close();
+    };
+  }, [task.jobId, task.status, task.runSlug, onRefresh, fetchRunMetrics]);
 
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [logs]);
   const latest = metrics[metrics.length - 1];
@@ -238,16 +340,16 @@ export function TaskRun({ task, onRefresh }: { task: TrainingTask; onRefresh: ()
       <div className="flex flex-wrap items-center gap-4"><div><p className="text-2xl font-semibold">{Math.round(epoch)}/{task.epochs}</p><p className="text-sm text-muted-foreground">epochs</p></div>{canTestModel && <Button onClick={() => setTestOpen(true)}><Sparkles className="h-4 w-4" />Test Model</Button>}{active && <Button variant="destructive" onClick={stop} disabled={stopping}><Square className="h-4 w-4" />{stopping ? "Stopping..." : "Stop Run"}</Button>}</div>
     </div>
     {computeJob && <div className="space-y-2 border-b pb-4 text-sm">
-      <p>{language === 'th' ? 'อุปกรณ์ที่เลือก' : 'Requested device'}: {computeJob.requestedExecution.mode === 'gpu' ? computeJob.requestedExecution.gpuUuid : computeJob.requestedExecution.mode === 'cpu' ? 'CPU' : 'Auto GPU'}</p>
-      <p>{language === 'th' ? 'อุปกรณ์ที่ใช้จริง' : 'Assigned device'}: {computeJob.assignedGpu?.name || computeJob.assignedGpu?.uuid || (computeJob.requestedExecution.mode === 'cpu' && computeJob.status !== 'queued' ? 'CPU' : '—')}</p>
+      <p>{language === 'th' ? 'อุปกรณ์ที่เลือก' : 'Requested device'}: {computeJob.requestedExecution?.mode === 'gpu' ? computeJob.requestedExecution.gpuUuid : computeJob.requestedExecution?.mode === 'cpu' ? 'CPU' : 'Auto GPU'}</p>
+      <p>{language === 'th' ? 'อุปกรณ์ที่ใช้จริง' : 'Assigned device'}: {computeJob.assignedGpu?.name || computeJob.assignedGpu?.uuid || (computeJob.requestedExecution?.mode === 'cpu' && computeJob.status !== 'queued' ? 'CPU' : '—')}</p>
       {queuedReadiness === 'offline' && <p role="status" className="text-amber-600 dark:text-amber-400">{t('tasks.queue.offline')}</p>}
       {queuedReadiness === 'unavailable' && <p role="status" className="text-amber-600 dark:text-amber-400">{t('tasks.queue.unavailable')}</p>}
       {computeJob.queueReason && !(queuedReadiness === 'offline' && computeJob.queueReason === 'worker_offline') && <p role="status" className="text-muted-foreground">{computeMessage(computeJob.queueReason, language === 'th')}</p>}
       {computeJob.errorCode && <p role="alert" className="text-destructive">{computeMessage(computeJob.errorCode, language === 'th', computeJob.error)}</p>}
       {['failed','stopped','cancelled','completed'].includes(status) && <Button variant="outline" onClick={async () => {
         const response = await fetch(`${API_URL}/api/tasks/${task.id}/clone`, { method: 'POST' });
-        const data = await response.json();
-        if (response.ok) router.push(`/tasks/${data.id}`); else setStreamError(data.detail || 'Could not create a new draft');
+        const data = await response.json().catch(() => null);
+        if (response.ok && data?.id) router.push(`/tasks/${data.id}`); else setStreamError(typeof data?.detail === 'string' ? data.detail : 'Could not create a new draft');
       }}><Activity className="h-4 w-4" />Train again</Button>}
     </div>}
     <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">

@@ -90,3 +90,69 @@ test('a successful retry clears an image loading error', async () => {
   expect(await screen.findByRole('button', { name: /ok.png/ })).toBeTruthy();
   await waitFor(() => expect(screen.queryByText('Could not load images.')).toBeNull());
 });
+
+test('mask_rcnn shows Box vs Mask correctness, filters by mask_incorrect, and toggles Masks/Boxes in ImageReview', async () => {
+  const evaluation = {
+    id: 'eval-mask', status: 'completed', origin: 'automatic', datasetName: 'Cells', datasetVersion: 1,
+    createdAt: '2026-01-01T00:00:00Z', report: {
+      evaluated: 1, skipped: 0, sourceVerified: true,
+      metrics: {
+        boxes: { map: 0.9, map50: 1.0, classes: [{ name: 'cell', support: 1, ap50: 1.0 }] },
+        masks: { map: 0.0, map50: 0.0, classes: [{ name: 'cell', support: 1, ap50: 0.0 }] },
+      },
+    },
+  };
+  const item = {
+    ordinal: 0, filename: 'cell-1.png', outcome: 'incorrect', fp_count: 1, fn_count: 1,
+    boxCounts: { tp: 1, fp: 0, fn: 0 }, maskCounts: { tp: 0, fp: 1, fn: 1 },
+    boxOutcome: 'correct', maskOutcome: 'incorrect',
+  };
+  fetchMock.mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/evaluations')) return response({ evaluations: [evaluation] });
+    if (url.endsWith('/datasets')) return response({ datasets: [] });
+    if (url.includes('/images?')) return response({ total: 1, images: [item] });
+    if (url.endsWith('/images/0')) {
+      return response({
+        ...item,
+        width: 100, height: 100,
+        actual: [{ bbox: [10, 10, 20, 20], category_id: 1 }],
+        predictions: [{ bbox: [10, 10, 20, 20], category_id: 1, score: 0.9 }],
+        actualMask: '/masks/actual', predictedMask: '/masks/predicted',
+      });
+    }
+    return response(evaluation);
+  });
+
+  render(<EvaluationPanel runSlug="mask-run" modelType="mask_rcnn" taskType="segmentation" />);
+  const row = await screen.findByRole('button', { name: /cell-1\.png/ });
+  expect(row.textContent).toContain('Box OK (FP 0, FN 0)');
+  expect(row.textContent).toContain('Mask Err (FP 1, FN 1)');
+
+  fireEvent.click(row);
+  expect(await screen.findByRole('group', { name: 'Image review mode' })).toBeTruthy();
+  expect(screen.getByText('Ground truth (Mask)')).toBeTruthy();
+  expect(screen.getByAltText('cell-1.png')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Masks' }));
+  expect(screen.queryByAltText('cell-1.png')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Boxes' }));
+  expect(screen.getByAltText('cell-1.png')).toBeTruthy();
+  expect(screen.queryByText('Ground truth (Mask)')).toBeNull();
+});
+
+test('legacy mask_rcnn evaluations without maskCounts render gracefully with neutral notice', async () => {
+  const evaluation = {
+    id: 'eval-legacy', status: 'completed', origin: 'automatic', datasetName: 'Cells',
+    createdAt: '2026-01-01T00:00:00Z', report: { evaluated: 1, skipped: 0, metrics: { boxes: { map50: 1 } } },
+  };
+  fetchMock.mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/evaluations')) return response({ evaluations: [evaluation] });
+    if (url.endsWith('/datasets')) return response({ datasets: [] });
+    if (url.includes('/images?')) return response({ total: 1, images: [{ ordinal: 0, filename: 'legacy.png', outcome: 'correct', fp_count: 0, fn_count: 0 }] });
+    return response(evaluation);
+  });
+  render(<EvaluationPanel runSlug="mask-run" modelType="mask_rcnn" taskType="segmentation" />);
+  expect(await screen.findByText(/recorded per-image correctness using bounding boxes only/i)).toBeTruthy();
+  expect(screen.getByRole('button', { name: /legacy\.png/ }).textContent).toContain('Correct');
+});
