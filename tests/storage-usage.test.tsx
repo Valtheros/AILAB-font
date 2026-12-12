@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { StorageUsage } from '@/components/storage-usage';
 import { StorageAdmin } from '@/app/admin/storage/storage-admin';
@@ -12,7 +12,7 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
 const usage = { usedBytes: 20 * 1024 ** 3, limitBytes: 20 * 1024 ** 3, reservedBytes: 0,
   warning: 'full', breakdown: {}, reconciledAt: null };
 beforeEach(() => { state.user = 'alice'; state.language = 'en'; fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 test('storage meter, full warning and refresh use server usage', async () => {
   fetchMock.mockResolvedValue(response(usage));
@@ -22,6 +22,36 @@ test('storage meter, full warning and refresh use server usage', async () => {
   fetchMock.mockResolvedValue(response({ ...usage, usedBytes: 1, warning: null }));
   fireEvent.click(screen.getByRole('button', { name: 'Refresh storage' }));
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  expect(fetchMock).toHaveBeenLastCalledWith('/api/storage?refresh=true', expect.objectContaining({ cache: 'no-store' }));
+});
+
+test('reload shows live usage then follows the pending breakdown without requesting another scan', async () => {
+  vi.useFakeTimers();
+  const live = { ...usage, usedBytes: 3 * 1024 ** 2, warning: null };
+  fetchMock.mockResolvedValueOnce(response({ ...live, refreshPending: true }))
+    .mockResolvedValueOnce(response({ ...live, refreshPending: false, breakdown: { datasets: 2 * 1024 ** 2 },
+      reconciledAt: '2026-12-12T09:00:00Z' }));
+  await act(async () => { render(<StorageUsage />); });
+  expect(screen.getByText('3 MiB')).toBeTruthy();
+  expect(screen.getByRole('status').textContent).toMatch(/Updating storage/);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText('2 MiB')).toBeTruthy();
+  expect(screen.queryByRole('status')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/storage', '/api/storage']);
+});
+
+test('a late initial response cannot restore pre-delete numbers after a manual refresh', async () => {
+  let finish!: (value: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(response({ ...usage, usedBytes: 8192, warning: null, refreshPending: true }));
+  state.language = 'th';
+  render(<StorageUsage />);
+  fireEvent.click(screen.getByRole('button', { name: 'รีเฟรชพื้นที่' }));
+  await screen.findByText('8 KiB');
+  await act(async () => { finish(response(usage)); });
+  expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('8192');
+  expect(screen.getByRole('status').textContent).toContain('กำลังอัปเดต');
 });
 
 test('changing accounts cannot retain old storage figures', async () => {
