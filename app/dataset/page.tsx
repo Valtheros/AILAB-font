@@ -377,15 +377,10 @@ function DatasetWorkspace() {
     });
   };
 
-  const discardStagedUpload = useCallback(async (
-    token: string | null | undefined,
-    options: { keepalive?: boolean } = {},
-  ): Promise<boolean> => {
-    if (!token) return true;
+  const discardStagedUpload = useCallback(async (token: string): Promise<boolean> => {
     try {
       const response = await fetch(`${API_URL}/api/datasets/staged-uploads/${encodeURIComponent(token)}`, {
         method: "DELETE",
-        keepalive: options.keepalive,
       });
       if (response.ok || response.status === 404) {
         return true;
@@ -394,22 +389,11 @@ function DatasetWorkspace() {
         await fetchDatasets();
         return true;
       }
-      const body = await response.json().catch(() => null);
-      throw new Error(
-        typeof body?.detail === "string"
-          ? body.detail
-          : (language === "th" ? "ล้างไฟล์ชั่วคราวไม่สำเร็จ กรุณาลองใหม่" : `Could not clear the staged upload (${response.status}).`),
-      );
-    } catch (error) {
-      if (!options.keepalive) {
-        setUploadMessage(
-          error instanceof Error
-            ? error.message
-            : (language === "th" ? "ล้างไฟล์ชั่วคราวไม่สำเร็จ กรุณาลองใหม่" : "Could not clear the staged upload. Please retry."),
-        );
-      }
-      return false;
+    } catch {
+      // Keep the preview and token so a failed request can be retried.
     }
+    setUploadMessage(language === "th" ? "ล้างไฟล์ชั่วคราวไม่สำเร็จ กรุณาลองใหม่" : "Could not clear the staged upload. Please retry.");
+    return false;
   }, [fetchDatasets, language]);
 
   const clearStagedUpload = async () => {
@@ -445,12 +429,6 @@ function DatasetWorkspace() {
     }
 
     if (file.size > MAX_DATASET_UPLOAD_BYTES) {
-      if (previousToken) {
-        await discardStagedUpload(previousToken);
-      }
-      setPendingFile(null);
-      setStagedToken(null);
-      setImportPreview(null);
       setUploadStatus("error");
       setUploadMessage(t("dataset.upload.tooLargeApp"));
       return;

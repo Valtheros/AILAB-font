@@ -129,6 +129,27 @@ test('Clear discards the staged upload on backend without touching pendingImport
   });
 });
 
+test('a failed clear keeps the preview and retries the same upload token', async () => {
+  render(<DatasetPage />);
+  await screen.findByText('pictures · v1');
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [new File(['zip'], 'retry.zip')] } });
+  act(() => {
+    MockRequest.request.responseText = JSON.stringify({
+      dataset_name: 'retry', uploadToken: 'tok-retry',
+      profile: { source_format: 'coco', normalized_formats: [], image_count: 1, classes: [] },
+    });
+    MockRequest.request.dispatchEvent(new Event('load'));
+    MockRequest.request.dispatchEvent(new Event('loadend'));
+  });
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 503 }));
+  fireEvent.click(await screen.findByRole('button', { name: 'ล้าง' }));
+  expect(await screen.findByText('ล้างไฟล์ชั่วคราวไม่สำเร็จ กรุณาลองใหม่')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'ล้าง' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'ล้าง' })).toBeNull());
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/tok-retry'))).toHaveLength(2);
+});
+
 test('replacing a ZIP discards the previous staged upload token before inspecting the new ZIP', async () => {
   const order: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
