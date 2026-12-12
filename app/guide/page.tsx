@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -29,12 +30,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
+import { TabsContent } from "@/components/ui/tabs";
+import { GuideTopics } from "@/components/guide/guide-topics";
 import { PageHeader } from "@/components/workspace/page-header";
 import { StatusBadge } from "@/components/workspace/status-badge";
 import { I18nText } from "@/components/i18n-text";
@@ -427,7 +424,7 @@ export default async function GuidePage({ searchParams }: GuidePageProps) {
   const content = (
       <div className="mx-auto max-w-7xl space-y-6">
         <PageHeader
-          title="Training Guide"
+          title={<I18nText textKey="Training Guide"/>}
           description={<I18nText textKey="guide.header.description" />}
           actions={
             <>
@@ -437,37 +434,34 @@ export default async function GuidePage({ searchParams }: GuidePageProps) {
           }
         />
 
+        <GuideTopics initial={defaultTab} topics={[
+          ...workflowStages.map(({title},i)=>({title,tab:"workflow",id:"stage-"+i})),
+          {title:"guide.annotation.title",tab:"workflow",id:"labels"},
+          {title:"Model API",tab:"workflow",id:"api"},
+          ...modelGuides.map(({title},i)=>({title,tab:"models",id:"model-"+i})),
+          ...datasetLayouts.map(({title},i)=>({title,tab:"datasets",id:"layout-"+i})),
+        ]}>
+        <TabsContent value="workflow" className="space-y-4">
         <section className="grid gap-4 xl:grid-cols-[1.15fr_.85fr]">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <BookOpenCheck className="h-5 w-5" />
-                Start Here
+                <I18nText textKey="Start Here"/>
               </CardTitle>
               <CardDescription>
                 <I18nText textKey="guide.start.description" />
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid gap-3 md:grid-cols-5">
+              <div className="divide-y">
                 {workflowStages.map(({ description, icon: Icon, title }, index) => (
-                  <div
-                    key={title}
-                    className="rounded-lg border border-border bg-background/70 p-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-md border border-border bg-card">
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {String(index + 1).padStart(2, "0")}
-                      </span>
-                    </div>
-                    <p className="mt-4 text-sm font-semibold">{title}</p>
-                    <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                      <I18nText textKey={description} />
-                    </p>
-                  </div>
+                  <details key={title} id={"stage-"+index} className="scroll-mt-20 py-3" open={index===0}>
+                    <summary className="cursor-pointer text-sm font-medium"><Icon className="mx-2 inline size-4 text-primary"/>{index+1}. <I18nText textKey={title}/></summary>
+                    <p className="mt-2 pl-12 text-sm leading-6 text-muted-foreground"><I18nText textKey={description}/></p>
+                    {index===0 && <Image unoptimized src="/task-types.png" width={836} height={248} alt="Task: Classification, Segmentation, Object Detection" className="mt-3 rounded-md border"/>}
+                    {index===2 && <Image unoptimized src="/upload.png" width={1024} height={722} alt="Import dataset: Select ZIP" className="mt-3 rounded-md border"/>}
+                  </details>
                 ))}
               </div>
             </CardContent>
@@ -475,7 +469,7 @@ export default async function GuidePage({ searchParams }: GuidePageProps) {
 
           <Card>
             <CardHeader>
-              <CardTitle>Import Check</CardTitle>
+              <CardTitle><I18nText textKey="Import Check"/></CardTitle>
               <CardDescription>
                 <I18nText textKey="guide.import.description" />
               </CardDescription>
@@ -496,15 +490,8 @@ export default async function GuidePage({ searchParams }: GuidePageProps) {
           </Card>
         </section>
 
-        <Tabs defaultValue={defaultTab} className="space-y-4">
-          <TabsList className="h-auto flex-wrap justify-start">
-            <TabsTrigger value="workflow">Workflow</TabsTrigger>
-            <TabsTrigger value="models">Model Guide</TabsTrigger>
-            <TabsTrigger value="datasets">Dataset Layouts</TabsTrigger>
-          </TabsList>
 
-          <TabsContent value="workflow" className="space-y-4">
-            <section className="space-y-3 border-y py-5">
+            <section id="labels" className="scroll-mt-20 space-y-3 border-y py-5">
               <h2 className="text-lg font-semibold"><I18nText textKey="guide.annotation.title" /></h2>
               <ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground">
                 <li><I18nText textKey="guide.annotation.account" /></li>
@@ -541,13 +528,13 @@ export default async function GuidePage({ searchParams }: GuidePageProps) {
                 </div>
               </CardContent>
             </Card>
-            <ModelApiGuide />
+            <div id="api" className="scroll-mt-20"><ModelApiGuide /></div>
           </TabsContent>
 
           <TabsContent value="models">
             <div className="grid gap-4 xl:grid-cols-2">
-              {modelGuides.map((guide) => (
-                <ModelGuideCard key={guide.title} guide={guide} />
+              {modelGuides.map((guide,i) => (
+                <div key={guide.title} id={"model-"+i} className="scroll-mt-20"><ModelGuideCard guide={guide} /></div>
               ))}
             </div>
           </TabsContent>
@@ -565,13 +552,13 @@ export default async function GuidePage({ searchParams }: GuidePageProps) {
               </CardHeader>
             </Card>
             <div className="grid gap-4 lg:grid-cols-2">
-              {datasetLayouts.map((layout) => (
-                <DatasetDiagram key={layout.title} {...layout} />
+              {datasetLayouts.map((layout,i) => (
+                <div key={layout.title} id={"layout-"+i} className="scroll-mt-20"><DatasetDiagram {...layout} /></div>
               ))}
             </div>
           </TabsContent>
 
-        </Tabs>
+        </GuideTopics>
       </div>
   );
 

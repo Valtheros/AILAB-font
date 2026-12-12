@@ -27,7 +27,7 @@ import { StatusBadge } from "@/components/workspace/status-badge";
 import {
   AlertCircle,
   BookOpenCheck,
-  Archive,
+  LayoutGrid, List, Archive,
   CheckCircle2,
   Database,
   FileArchive,
@@ -214,8 +214,18 @@ function DatasetWorkspace() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [deleteError, setDeleteError] = useState("");
-  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
-  const [deleteImpact, setDeleteImpact] = useState<{ runCount: number; activeCount: number } | null>(null);
+  const th = language === "th";
+  const [uploadOpen,setUploadOpen] = useState(false);
+  const [grid,setGrid] = useState(false);
+  const [search,setSearch] = useState("");
+  const [kind,setKind] = useState("");
+  const [ids,setIds] = useState<string[]>([]);
+  const shown = datasets.filter(d => (!kind || taskTagOptions(d).some(o=>o.id === kind)) &&
+    [d.name,d.collectionName,...d.classes].some(v=>v?.toLowerCase().includes(search.trim().toLowerCase())));
+  const selected = shown.filter(d=>ids.includes(d.id));
+  const [targets,setTargets] = useState<Dataset[]>([]);
+  const [impact,setImpact] = useState<number[] | null>(null);
+  const [deleting,setDeleting] = useState(false);
   const deleteRequest = useRef(0);
   const [classDialog, setClassDialog] = useState<{ name: string; classes: string[] } | null>(null);
   const [tagDialog, setTagDialog] = useState<Dataset | null>(null);
@@ -235,6 +245,7 @@ function DatasetWorkspace() {
   }, []);
 
   useEffect(() => () => {
+    deleteRequest.current++;
     uploadRequestRef.current?.abort();
     const token = pendingUploadTokenRef.current;
     if (token && !isImportingRef.current) {
@@ -543,43 +554,48 @@ function DatasetWorkspace() {
     }
   };
 
-  const handleDelete = async (datasetName: string) => {
-    try {
-      const response = await fetch(
-        `${API_URL}/api/datasets/${encodeURIComponent(datasetName)}`,
-        { method: "DELETE" },
-      );
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.detail || `Delete failed with status ${response.status}`);
-      }
-      setDeleteError("");
-      setDeleteConfirm(null);
-      setDeleteImpact(null);
-      deleteRequest.current += 1;
-      await fetchDatasets();
-    } catch (error) {
-      console.error("Failed to delete dataset:", error);
-      setDeleteError(
-        error instanceof Error ? error.message : `Could not delete ${datasetName}. Check the backend and retry.`,
-      );
-    }
-  };
-
-  const prepareDelete = async (dataset: Dataset) => {
+  async function prepareDelete(items: Dataset[]) {
     const request = ++deleteRequest.current;
-    setDeleteConfirm(dataset.id);
-    setDeleteImpact(null);
+    setTargets(items);
     setDeleteError("");
-    try {
-      const response = await fetch(`${API_URL}/api/datasets/${encodeURIComponent(dataset.name)}/impact`, { cache: "no-store" });
-      const result = await response.json().catch(() => null);
-      if (!response.ok || !result) throw new Error(typeof result?.detail === "string" ? result.detail : "Could not check dataset usage.");
-      if (request === deleteRequest.current) setDeleteImpact(result);
-    } catch (error) {
-      if (request === deleteRequest.current) setDeleteError(error instanceof Error ? error.message : "Could not check dataset usage.");
+    setImpact(null);
+    const counts = [];
+    for (const item of items) {
+      if (request !== deleteRequest.current) return;
+      try {
+        const response = await fetch(`${API_URL}/api/datasets/${encodeURIComponent(item.name)}/impact`,{cache:"no-store"});
+        const data = await response.json();
+        if (!response.ok || data.activeCount !== 0 || !Number.isInteger(data.runCount)) {
+          throw new Error(data.activeCount ? (th ? "มีงานกำลังใช้งานอยู่" : "Active jobs") : "");
+        }
+        counts.push(data.runCount);
+      } catch (error) {
+        if (request === deleteRequest.current) setDeleteError(item.name + ": " + (error instanceof Error && error.message || (th ? "ตรวจสอบไม่ได้" : "Could not verify usage")));
+        return;
+      }
     }
-  };
+    if (request === deleteRequest.current) setImpact(counts);
+  }
+  async function removeSelected() {
+    if (!impact || deleting) return;
+    setDeleting(true);
+    const request = deleteRequest.current;
+    for (const item of targets) {
+      if (request !== deleteRequest.current) return;
+      try {
+        const response = await fetch(`${API_URL}/api/datasets/${encodeURIComponent(item.name)}`,{method:"DELETE"});
+        if (!response.ok || (await response.json()).status !== "success") throw new Error();
+        setIds(prev=>prev.filter(id=>id!==item.id));
+      } catch {
+        setDeleteError(item.name + (th ? ": ยืนยันผลลบไม่ได้ หยุดรายการถัดไปแล้ว" : ": Delete not confirmed. Remaining deletions stopped."));
+        break;
+      }
+    }
+    if (request !== deleteRequest.current) return;
+    await fetchDatasets();
+    setTargets([]);
+    setDeleting(false);
+  }
 
   const jsonError = uploadStatus === 'error' ? uploadMessage.match(/Could not read COCO annotation file '([^']+)'\. Check that the JSON is valid:/) : null;
 
@@ -587,19 +603,19 @@ function DatasetWorkspace() {
     <>
       <div className="space-y-6">
         <PageHeader
-          title="Dataset Management"
+          title={th ? "ชุดข้อมูล" : "Dataset Management"}
           description={t("dataset.header.description")}
           actions={
             <>
+              <Button onClick={()=>setUploadOpen(true)}><Upload/>{th ? "อัปโหลดชุดข้อมูล" : "Upload dataset"}</Button>
               <Button asChild variant="outline">
                 <Link href="/guide?tab=datasets">
                   <BookOpenCheck className="h-4 w-4" />
-                  Dataset layouts
+                  {th?"รูปแบบข้อมูล":"Dataset layouts"}
                 </Link>
               </Button>
-              <Button variant="outline" onClick={fetchDatasets} disabled={isLoading}>
+              <Button size="icon" title={th?"รีเฟรช":"Refresh"} variant="outline" onClick={fetchDatasets} disabled={isLoading}>
                 <RefreshCw className={isLoading ? "animate-spin" : ""} />
-                Refresh
               </Button>
             </>
           }
@@ -637,18 +653,21 @@ function DatasetWorkspace() {
           </DialogContent>
         </Dialog>
 
-        <section className="grid gap-4 xl:grid-cols-[1.1fr_.9fr]">
+        <Dialog open={uploadOpen} onOpenChange={open=>{if (!isUploading && !isClearing) setUploadOpen(open)}}>
+          <DialogContent showCloseButton={!isUploading && !isClearing} className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl" aria-describedby={undefined}>
+          <DialogTitle>{th ? "นำเข้าชุดข้อมูล" : "Import dataset"}</DialogTitle>
+        <section className="grid gap-4 [&_[data-slot=card]]:border-0 [&_[data-slot=card]]:shadow-none [&_[data-slot=card-content]]:px-1 [&_[data-slot=card-header]]:px-1 xl:grid-cols-[1.1fr_.9fr]">
           <Card>
             <CardHeader>
               <div className="flex flex-wrap gap-2">
                 <StatusBadge tone={uploadStatus === "error" ? "danger" : "neutral"}>
-                  ZIP upload
+                  {th?"อัปโหลด ZIP":"ZIP upload"}
                 </StatusBadge>
-                <Badge variant="secondary">Format detection</Badge>
+                <Badge variant="secondary">{th?"ตรวจรูปแบบ":"Format detection"}</Badge>
               </div>
               <CardTitle className="flex items-center gap-2">
                 <Upload className="h-5 w-5" />
-                Upload Dataset
+                {th?"อัปโหลดชุดข้อมูล":"Upload Dataset"}
               </CardTitle>
               <CardDescription>
                 {t("dataset.upload.description")}
@@ -713,7 +732,7 @@ function DatasetWorkspace() {
                   ) : uploadStatus === "success" ? (
                     <>
                       <CheckCircle2 className="mb-4 h-10 w-10 text-emerald-500" />
-                      <StatusBadge tone="success">Ready</StatusBadge>
+                      <StatusBadge tone="success">{th?"พร้อม":"Ready"}</StatusBadge>
                       <p className="mt-3 max-w-lg font-medium">{uploadMessage}</p>
                       <Button
                         variant="outline"
@@ -752,7 +771,7 @@ function DatasetWorkspace() {
                   ) : (
                     <>
                       <Upload className="mb-4 h-10 w-10 text-muted-foreground" />
-                      <p className="font-medium">Drop a dataset ZIP here</p>
+                      <p className="font-medium">{th?"วางไฟล์ ZIP ที่นี่":"Drop a dataset ZIP here"}</p>
                       <p className="mt-1 text-sm text-muted-foreground">
                         {t("dataset.drop.hint")}
                       </p>
@@ -766,7 +785,7 @@ function DatasetWorkspace() {
                         }}
                       >
                         <FolderOpen className="h-4 w-4" />
-                        Select ZIP
+                        {th?"เลือก ZIP":"Select ZIP"}
                       </Button>
                     </>
                   )}
@@ -777,7 +796,7 @@ function DatasetWorkspace() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Import Preview</CardTitle>
+              <CardTitle>{th?"ตรวจสอบก่อนนำเข้า":"Import Preview"}</CardTitle>
               <CardDescription>
                 {importPreview ? importPreview.datasetName : t("dataset.preview.empty")}
               </CardDescription>
@@ -787,15 +806,15 @@ function DatasetWorkspace() {
                 <>
                   <div className="grid gap-3 sm:grid-cols-3">
                     <div className="rounded-lg border border-border bg-background/70 p-3">
-                      <p className="text-xs font-medium uppercase text-muted-foreground">Source</p>
+                      <p className="text-xs font-medium uppercase text-muted-foreground">{th?"ต้นทาง":"Source"}</p>
                       <p className="mt-1 text-sm font-semibold">{formatLabel(importPreview.profile.source_format)}</p>
                     </div>
                     <div className="rounded-lg border border-border bg-background/70 p-3">
-                      <p className="text-xs font-medium uppercase text-muted-foreground">Task group</p>
+                      <p className="text-xs font-medium uppercase text-muted-foreground">{th?"กลุ่มงาน":"Task group"}</p>
                       <p className="mt-1 text-sm font-semibold">{formatLabel(importPreview.profile.dataset_task ?? importPreview.profile.canonical_task)}</p>
                     </div>
                     <div className="rounded-lg border border-border bg-background/70 p-3">
-                      <p className="text-xs font-medium uppercase text-muted-foreground">Canonical</p>
+                      <p className="text-xs font-medium uppercase text-muted-foreground">{th?"รูปแบบนำเข้า":"Canonical"}</p>
                       <p className="mt-1 text-sm font-semibold">{formatLabel(importPreview.profile.canonical_format)}</p>
                     </div>
                   </div>
@@ -818,7 +837,7 @@ function DatasetWorkspace() {
                   </div>
                   {importPreview.profile.normalized_formats.includes("semantic_masks") && <p className="text-xs text-muted-foreground">{language === "th" ? "จำนวนคลาสไม่นับพื้นหลัง สำหรับการฝึก Mask classes ต้องรวมพื้นหลังด้วย" : "Class count excludes background. Include background when setting Mask classes for training."}</p>}
                   <div className="space-y-2">
-                    <p className="text-xs font-medium uppercase text-muted-foreground">Compatible models</p>
+                    <p className="text-xs font-medium uppercase text-muted-foreground">{th?"โมเดลที่รองรับ":"Compatible models"}</p>
                     <div className="flex flex-wrap gap-2">
                       {(importPreview.profile.ready_models ?? []).map((model) => (
                         <Badge key={`${model.task}-${model.id}`}>{model.label}</Badge>
@@ -851,7 +870,7 @@ function DatasetWorkspace() {
                   <div className="flex flex-wrap gap-2">
                     <Button onClick={importFile} disabled={isUploading || isClearing || !pendingFile || !pendingUploadToken}>
                       <Upload className="h-4 w-4" />
-                      Import dataset
+                      {th?"นำเข้าชุดข้อมูล":"Import dataset"}
                     </Button>
                     <Button
                       variant="outline"
@@ -881,17 +900,41 @@ function DatasetWorkspace() {
             </CardContent>
           </Card>
         </section>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Dataset Inventory</CardTitle>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={!!targets.length} onOpenChange={()=>{if(!deleting){deleteRequest.current++;setTargets([]);setDeleteError("")}}}>
+          <DialogContent showCloseButton={!deleting}>
+            <DialogHeader><DialogTitle>{th ? "ลบชุดข้อมูล" : "Delete datasets"} ({targets.length})</DialogTitle>
+              <DialogDescription>{th ? "ลบไฟล์ถาวร จะเทรนหรือประเมินซ้ำจากเวอร์ชันนี้ไม่ได้" : "Permanently remove files. Retraining and evaluation on these versions will no longer be possible."}</DialogDescription>
+            </DialogHeader>
+            <ul className="max-h-[40dvh] divide-y overflow-auto text-sm">{targets.map((d,i)=><li key={d.id} className="break-all py-2">{d.name} {d.version && "v"+d.version} · {impact ? impact[i]+(th ? " งานที่อ้างอิง" : " linked runs") : "…"}</li>)}</ul>
+            {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
+            <DialogFooter><Button variant="outline" disabled={deleting} onClick={()=>{deleteRequest.current++;setTargets([]);setDeleteError("")}}>{th?"ยกเลิก":"Cancel"}</Button>
+            <Button disabled={!impact || deleting} variant="destructive" onClick={removeSelected}>{deleting?"…":th?"ยืนยันการลบ":"Confirm delete"}</Button></DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="h-10 min-w-0 flex-1 basis-36 rounded-md border px-3 text-sm" type="search" aria-label={th?"ค้นหาชุดข้อมูล":"Search datasets"} placeholder={th?"ค้นหาชื่อหรือคลาส":"Search by name or class"} value={search} onChange={e=>{setSearch(e.target.value);setIds([])}}/>
+            <select className="h-10 rounded-md border bg-background px-2 text-sm" aria-label={th?"ประเภทงาน":"Task type"} value={kind} onChange={e=>{setKind(e.target.value);setIds([])}}>
+              <option value="">{th?"ทุกประเภทงาน":"All tasks"}</option>
+              {[...new Set(datasets.flatMap(d=>taskTagOptions(d).map(o=>o.id)))].filter(Boolean).map(k=><option key={k} value={k}>{formatLabel(k)}</option>)}
+            </select>
+            <Button variant="outline" size="icon" title={grid ? (th?"รายการ":"List") : (th?"ตาราง":"Grid")} onClick={()=>setGrid(!grid)}>{grid?<List/>:<LayoutGrid/>}</Button>
+          </div>
+          {shown.length>0 && <div className="flex flex-wrap items-center gap-3 text-sm">
+            <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={selected.length===shown.length} onChange={e=>setIds(e.target.checked?shown.map(d=>d.id):[])}/>{th?"เลือกทั้งหมดที่แสดง":"Select all shown"} ({shown.length})</label>
+            {selected.length>0 && <Button variant="destructive" onClick={()=>prepareDelete(selected)}><Trash2/>{th?"ลบที่เลือก":"Delete selected"} ({selected.length})</Button>}
+          </div>}
+          <div>
+            <h2 className="sr-only">{th ? "รายการชุดข้อมูล" : "Dataset Inventory"}</h2>
             <CardDescription>
               {isLoading
                 ? t("dataset.inventory.loading")
-                : `${datasets.length} ${t("dataset.inventory.available")}`}
+                : th ? `พร้อมใช้งาน ${datasets.length} ชุด` : `${datasets.length} ${t("dataset.inventory.available")}`}
             </CardDescription>
-          </CardHeader>
-          <CardContent>
+          </div>
+          <div>
             {isLoading ? (
               <LoadingState compact icon={Database} title={language === "th" ? "กำลังโหลดชุดข้อมูล" : "Loading datasets"} />
             ) : loadError ? (
@@ -905,64 +948,67 @@ function DatasetWorkspace() {
                   </Button>
                 }
               />
-            ) : datasets.length === 0 ? (
+            ) : shown.length === 0 ? (
               <EmptyState
                 icon={ImageIcon}
-                title="No datasets yet"
+                title={datasets.length ? (th?"ไม่พบข้อมูล":"No matches") : (th?"ยังไม่มีชุดข้อมูล":"No datasets yet")}
+                actions={datasets.length ? <Button onClick={()=>{setSearch("");setKind("")}}>{th?"ล้างตัวกรอง":"Clear filters"}</Button>:<Button onClick={()=>setUploadOpen(true)}>{th?"เลือก ZIP":"Select ZIP"}</Button>}
                 description={t("dataset.empty.description")}
               />
             ) : (
-              <div className="space-y-3">
-                {deleteError && (
+              <div className={grid ? "grid gap-4 xl:grid-cols-2":"space-y-3"}>
+                {!targets.length && deleteError && (
                   <StatusBadge tone="danger" className="w-fit">
                     {deleteError}
                   </StatusBadge>
                 )}
-                {datasets.map((dataset) => (
+                {shown.map((dataset) => (
                   <article
                     key={dataset.id}
-                    className="flex flex-col gap-4 rounded-lg border border-border bg-background/70 p-4 lg:flex-row lg:items-center lg:justify-between"
+                    className={"flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-4 "+(grid?"":"xl:flex-row xl:items-center xl:justify-between")}
                   >
                     <div className="flex min-w-0 gap-4">
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-border bg-card">
-                        <Database className="h-5 w-5 text-muted-foreground" />
+                      <div className="flex shrink-0 flex-col items-center gap-3">
+                        <input type="checkbox" className="size-4" aria-label={dataset.name} checked={ids.includes(dataset.id)} onChange={e=>setIds(e.target.checked?[...ids,dataset.id]:ids.filter(id=>id!==dataset.id))}/>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img className="size-12 rounded-md object-cover" loading="lazy" alt="" src={API_URL+"/api/dataset-versions/"+encodeURIComponent(dataset.id)+"/images/0/thumbnail"} onError={e=>e.currentTarget.hidden=true}/>
                       </div>
                       <div className="min-w-0">
                         <h2 className="break-words font-medium">{dataset.collectionName || dataset.name}{dataset.version ? ` · v${dataset.version}` : ""}</h2>
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-                          <span>{dataset.images.toLocaleString()} images</span>
+                          <span>{dataset.images.toLocaleString()} {th?"ภาพ":"images"}</span>
                           <span>{dataset.size}</span>
                           <span>{new Date(dataset.createdAt).toLocaleString(language === "th" ? "th-TH" : "en-US")}</span>
                         </div>
                         <div className="mt-3 flex items-center gap-2">
-                          <p className="text-xs font-medium uppercase text-muted-foreground">Display tags</p>
+                          <p className="text-xs font-medium uppercase text-muted-foreground">{th?"ป้ายกำกับ":"Display tags"}</p>
                           <Button className="h-7 px-2 text-xs" variant="ghost" size="sm" onClick={() => setTagDialog(dataset)}>
-                            <Settings2 className="h-3.5 w-3.5" />Customize
+                            <Settings2 className="h-3.5 w-3.5" />{th?"ปรับแต่ง":"Customize"}
                           </Button>
                         </div>
-                        <div className="mt-3 grid gap-4 md:grid-cols-3">
+                        <div className="mt-3 flex flex-wrap gap-4">
                           <div>
-                            <p className="text-xs font-medium uppercase text-muted-foreground">Task</p>
+                            <p className="text-xs font-medium uppercase text-muted-foreground">{th?"ประเภทงาน":"Task"}</p>
                             <div className="mt-2 flex flex-wrap gap-2">
                               {(tagPreferences[dataset.id]?.tasks ?? defaultDatasetTags(dataset).tasks).map((task) => (
                                 <StatusBadge key={task} tone="success">{formatLabel(task)}</StatusBadge>
                               ))}
-                              {(tagPreferences[dataset.id]?.tasks ?? defaultDatasetTags(dataset).tasks).length === 0 && <span className="text-xs text-muted-foreground">No task tags</span>}
+                              {(tagPreferences[dataset.id]?.tasks ?? defaultDatasetTags(dataset).tasks).length === 0 && <span className="text-xs text-muted-foreground">{th?"ไม่มีป้ายประเภทงาน":"No task tags"}</span>}
                             </div>
                           </div>
                           <div>
-                            <p className="text-xs font-medium uppercase text-muted-foreground">Models</p>
+                            <p className="text-xs font-medium uppercase text-muted-foreground">{th?"โมเดล":"Models"}</p>
                             <div className="mt-2 flex flex-wrap gap-2">
                               {displayModelTags(dataset, tagPreferences[dataset.id]).map((model) => (
                                 <Badge key={`${dataset.id}-${model.id}`}>{model.label}</Badge>
                               ))}
-                              {displayModelTags(dataset, tagPreferences[dataset.id]).length === 0 && <span className="text-xs text-muted-foreground">No model tags</span>}
+                              {displayModelTags(dataset, tagPreferences[dataset.id]).length === 0 && <span className="text-xs text-muted-foreground">{th?"ไม่มีป้ายโมเดล":"No model tags"}</span>}
                             </div>
                           </div>
                           {dataset.classesKnown === false && <p className="text-xs text-muted-foreground">{language === "th" ? "ยังไม่ทราบจำนวนคลาส" : "Class count not yet known"}</p>}
                           {dataset.classes?.length > 0 && (
                             <div>
-                              <p className="text-xs font-medium text-muted-foreground">Classes ({datasetClassNames(dataset).length})</p>
+                              <p className="text-xs font-medium text-muted-foreground">{th?"คลาส":"Classes"} ({datasetClassNames(dataset).length})</p>
                               <div className="mt-2 flex flex-wrap gap-1.5">
                                 {datasetClassNames(dataset).slice(0, 10).map((className) => <Badge key={className}>{className}</Badge>)}
                                 {datasetClassNames(dataset).length > 10 && (
@@ -985,66 +1031,29 @@ function DatasetWorkspace() {
                         )}
                       </div>
                     </div>
-                    <div className="flex flex-col items-end gap-2 self-end lg:self-auto">
-                      <div className="flex items-center gap-2">
+                    <div className="mt-auto flex flex-wrap items-center gap-2">
+                      <Button asChild size="sm"><Link href={"/tasks/new?dataset="+encodeURIComponent(dataset.id)}>{th?"เทรนด้วยชุดนี้":"Train with dataset"}</Link></Button>
                       <Button asChild variant="outline" size="sm"><Link href={`/dataset/${encodeURIComponent(dataset.id)}`}><FolderOpen className="h-4 w-4" />{language === "th" ? "รายละเอียด" : "Details"}</Link></Button>
-                      {deleteConfirm === dataset.id ? (
-                        <>
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => handleDelete(dataset.name)}
-                            disabled={!deleteImpact || deleteImpact.activeCount > 0}
-                          >
-                            Confirm delete
-                          </Button>
-                          <Button
-                            aria-label="Cancel delete"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => { deleteRequest.current += 1; setDeleteConfirm(null); setDeleteImpact(null); }}
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          aria-label={`Delete ${dataset.name}`}
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => prepareDelete(dataset)}
-                        >
-                          <Trash2 className="h-4 w-4 text-red-500" />
-                        </Button>
-                      )}
-                      </div>
-                      {deleteConfirm === dataset.id && (
-                        <p className="max-w-xs text-right text-xs text-muted-foreground" role="status">
-                          {deleteImpact ? (language === "th"
-                            ? `มี ${deleteImpact.runCount} งานที่อ้างอิงข้อมูลนี้ ลบแล้วจะเทรนหรือประเมินซ้ำจากชุดนี้ไม่ได้${deleteImpact.activeCount ? " กรุณาหยุดงานที่ใช้งานอยู่ก่อน" : ""}`
-                            : `${deleteImpact.runCount} runs reference this dataset. Deleting it prevents retraining or evaluation from this version.${deleteImpact.activeCount ? " Stop active jobs first." : ""}`)
-                            : (language === "th" ? "กำลังตรวจสอบงานที่เกี่ยวข้อง" : "Checking dataset usage")}
-                        </p>
-                      )}
+                      <Button variant="ghost" size="icon" aria-label={(th?"ลบ ":"Delete ")+dataset.name} onClick={()=>prepareDelete([dataset])}><Trash2 className="text-destructive"/></Button>
                     </div>
                   </article>
                 ))}
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
         <Dialog open={tagDialog !== null} onOpenChange={(open) => !open && setTagDialog(null)}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Customize display tags</DialogTitle>
+              <DialogTitle>{th?"ปรับป้ายกำกับ":"Customize display tags"}</DialogTitle>
               <DialogDescription>
-                These tags only change how {tagDialog?.name} appears in this browser. Training compatibility is unchanged.
+                {th?"ป้ายกำกับเปลี่ยนเฉพาะการแสดงผลในเบราว์เซอร์นี้ ไม่มีผลต่อการเทรน":"These tags only change how this dataset appears in this browser. Training compatibility is unchanged."}
               </DialogDescription>
             </DialogHeader>
             {tagDialog && (
               <div className="space-y-5">
                 <div className="space-y-2">
-                  <p className="text-sm font-medium">Task tags</p>
+                  <p className="text-sm font-medium">{th?"ประเภทงาน":"Task tags"}</p>
                   <div className="flex flex-wrap gap-2">
                     {taskTagOptions(tagDialog).map((option) => {
                       const selected = (tagPreferences[tagDialog.id] ?? defaultDatasetTags(tagDialog)).tasks.includes(option.id);
@@ -1053,7 +1062,7 @@ function DatasetWorkspace() {
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <p className="text-sm font-medium">Model tags</p>
+                  <p className="text-sm font-medium">{th?"โมเดล":"Model tags"}</p>
                   <div className="flex flex-wrap gap-2">
                     {modelTagOptions(tagDialog).map((option) => {
                       const selected = (tagPreferences[tagDialog.id] ?? defaultDatasetTags(tagDialog)).models.includes(option.id);
@@ -1064,8 +1073,8 @@ function DatasetWorkspace() {
               </div>
             )}
             <DialogFooter>
-              <Button variant="outline" onClick={resetDisplayTags}><RotateCcw className="h-4 w-4" />Reset</Button>
-              <Button onClick={() => setTagDialog(null)}>Done</Button>
+              <Button variant="outline" onClick={resetDisplayTags}><RotateCcw className="h-4 w-4" />{th?"คืนค่า":"Reset"}</Button>
+              <Button onClick={() => setTagDialog(null)}>{th?"เสร็จสิ้น":"Done"}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

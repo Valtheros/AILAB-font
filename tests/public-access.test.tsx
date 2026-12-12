@@ -97,6 +97,7 @@ test('signup and verification preserve the transfer callback', async () => {
 test('sign out uses a full-navigation logout instead of cached router navigation', async () => {
   state.session = { user: { id: 'a', email: 'a@example.invalid', emailVerified: true }, session: {} };
   render(<SessionMenu />);
+  fireEvent.click(screen.getByRole('button', { name: 'Account' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   await waitFor(() => expect(state.signOut).toHaveBeenCalled());
   expect(state.router.push).not.toHaveBeenCalled();

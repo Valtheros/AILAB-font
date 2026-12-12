@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BarChart3, CalendarClock, Clock3, Cpu, Database, ListTodo, Plus, Search, Trash2, X } from "lucide-react";
+import { LayoutGrid, List, BarChart3, CalendarClock, Clock3, Cpu, Database, ListTodo, Plus, Search, Trash2, X } from "lucide-react";
 import { MainLayout } from "@/components/MainLayout";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -29,7 +29,7 @@ function tone(status: string): StatusTone {
   return "neutral";
 }
 
-function TaskCard({ task, onDelete, selected = false, onToggleSelect }: { task: TrainingTask; onDelete: () => void; selected?: boolean; onToggleSelect?: () => void }) {
+function TaskCard({ list, task, onDelete, selected = false, onToggleSelect }: { list?: boolean; task: TrainingTask; onDelete: () => void; selected?: boolean; onToggleSelect?: () => void }) {
   const router = useRouter();
   const { language, t } = useLanguage();
   const updated = task.updatedAt ? new Date(task.updatedAt).toLocaleString(language === "th" ? "th-TH" : "en-GB", {
@@ -38,7 +38,7 @@ function TaskCard({ task, onDelete, selected = false, onToggleSelect }: { task: 
   const model = task.modelName || task.modelType;
   const dataset = task.datasetName || t("tasks.noDataset");
   return (
-    <Card className={`relative min-w-0 gap-4 p-4 pb-2 transition-colors hover:border-foreground/40 ${selected ? "border-foreground bg-accent/50 ring-1 ring-foreground" : ""}`}>
+    <Card className={`relative min-w-0 gap-4 p-4 pb-2 ${list ? "lg:grid lg:grid-cols-[1.2fr_1fr_1fr] lg:items-center lg:pb-4" : ""} transition-colors hover:border-foreground/40 ${selected ? "border-foreground bg-accent/50 ring-1 ring-foreground" : ""}`}>
       <div className="flex items-start gap-2">
         {onToggleSelect && (
           <label className="relative z-10 -my-2.5 -ml-3 -mr-1.5 flex size-11 shrink-0 cursor-pointer items-center justify-center">
@@ -49,9 +49,9 @@ function TaskCard({ task, onDelete, selected = false, onToggleSelect }: { task: 
         <div className="min-w-0 flex-1">
           <button type="button" className="block text-left font-semibold leading-6 [overflow-wrap:anywhere] after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2"
             onClick={() => router.push(`/tasks/${task.id}`)}>{task.displayName}</button>
-          <p className="text-sm capitalize text-muted-foreground">{task.taskType.replaceAll("_", " ")}</p>
+          <p className="text-sm capitalize text-muted-foreground">{language==="th" ? ({image_classification:"จำแนกภาพ",object_detection:"ตรวจจับวัตถุ",segmentation:"แบ่งพื้นที่ภาพ"} as Record<string,string>)[task.taskType] || task.taskType : task.taskType.replaceAll("_", " ")}</p>
         </div>
-        <StatusBadge className="shrink-0" tone={tone(task.status)}>{task.status}</StatusBadge>
+        <StatusBadge className="shrink-0" tone={tone(task.status)}>{t(task.status)}</StatusBadge>
       </div>
       <dl className="mt-auto grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
         <dt className="flex items-center gap-2 text-muted-foreground"><Cpu className="size-3.5" />{t("config.title.model")}</dt>
@@ -88,6 +88,10 @@ function TasksWorkspace() {
   const [deleteTasks, setDeleteTasks] = useState<TrainingTask[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+  const thai = language === "th";
+  const [list,setList] = useState(false);
+  const [tab,setTab] = useState("all");
+  const [sort,setSort] = useState("date");
   const [query, setQuery] = useState("");
   const [taskTypeFilter, setTaskTypeFilter] = useState<TaskTypeFilter>("all");
 
@@ -111,7 +115,7 @@ function TasksWorkspace() {
     void load();
   }, [load]);
 
-  const visibleTasks = useMemo(() => {
+  const matches = useMemo(() => {
     const search = query.trim().toLowerCase();
     return tasks.filter((task) => {
       const matchesSearch = !search || [task.displayName, task.modelName, task.modelType, task.datasetName, task.taskType]
@@ -120,11 +124,22 @@ function TasksWorkspace() {
     });
   }, [query, taskTypeFilter, tasks]);
 
-  const groups = useMemo(() => ({
+  const filters = [
+    ["all",thai ? "ทั้งหมด" : "All"],["draft",thai ? "แบบร่าง" : "Draft"],
+    ["active",thai ? "กำลังดำเนินการ" : "Active"],["completed",thai ? "สำเร็จ" : "Completed"],
+    ["failed",thai ? "ล้มเหลว" : "Failed"],["cancelled",thai ? "ยกเลิก" : "Cancelled"],
+  ];
+  function byStatus(task: TrainingTask, key: string) {
+    return key === "all" || (key === "active" ? ACTIVE.has(task.status) : task.status === key);
+  }
+  const visibleTasks = matches.filter(task => byStatus(task,tab)).sort((a,b) => sort === "name" ? a.displayName.localeCompare(b.displayName)
+    : sort === "model" ? (a.modelName || a.modelType).localeCompare(b.modelName || b.modelType)
+    : new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+  const groups = {
     Drafts: visibleTasks.filter((task) => task.status === "draft"),
     Active: visibleTasks.filter((task) => ACTIVE.has(task.status)),
     History: visibleTasks.filter((task) => task.status !== "draft" && !ACTIVE.has(task.status)),
-  }), [visibleTasks]);
+  };
 
   const selected = new Set(selectedIds);
   const selectedTasks = groups.History.filter(task => selected.has(task.id));
@@ -152,16 +167,18 @@ function TasksWorkspace() {
   return (
     <>
       <div className="space-y-6">
-        <PageHeader title="Tasks" description={t("tasks.header.description")} actions={
+        <PageHeader title={thai ? "งานเทรน" : "Tasks"} description={t("tasks.header.description")} actions={
           <Button onClick={() => router.push("/tasks/new")}>
             <Plus className="h-4 w-4" />
-            Add Task
+            {thai ? "สร้างงานเทรน" : "Add Task"}
           </Button>
         } />
         {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
         {!loading && tasks.length > 0 && (
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative min-w-0 flex-1">
+          <div className="space-y-3">
+          <div className="flex flex-wrap gap-1 pb-1">{filters.map(([key,label]) => <Button key={key} size="sm" variant={tab === key ? "default":"ghost"} aria-pressed={tab === key} onClick={() => {setTab(key); setSelectedIds([]);}}>{label} ({matches.filter(task=>byStatus(task,key)).length})</Button>)}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1 basis-52">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-9"
@@ -172,16 +189,21 @@ function TasksWorkspace() {
               />
             </div>
             <Select value={taskTypeFilter} onValueChange={(value) => { setTaskTypeFilter(value as TaskTypeFilter); setSelectedIds([]); }}>
-              <SelectTrigger className="w-full sm:w-56" aria-label="Filter tasks by task type">
+              <SelectTrigger className="flex-1 sm:max-w-56" aria-label="Filter tasks by task type">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All task types</SelectItem>
-                <SelectItem value="image_classification">Image Classification</SelectItem>
-                <SelectItem value="segmentation">Segmentation</SelectItem>
-                <SelectItem value="object_detection">Object Detection</SelectItem>
+                <SelectItem value="all">{thai ? "ทุกประเภทงาน" : "All task types"}</SelectItem>
+                <SelectItem value="image_classification">{thai?"จำแนกภาพ":"Image Classification"}</SelectItem>
+                <SelectItem value="segmentation">{thai?"แบ่งพื้นที่ภาพ":"Segmentation"}</SelectItem>
+                <SelectItem value="object_detection">{thai?"ตรวจจับวัตถุ":"Object Detection"}</SelectItem>
               </SelectContent>
             </Select>
+            <select className="h-9 rounded-md border bg-background px-2 text-sm" aria-label={thai ? "เรียงตาม" : "Sort"} value={sort} onChange={e=>setSort(e.target.value)}>
+              <option value="date">{thai ? "ล่าสุด" : "Latest"}</option><option value="name">{thai ? "ชื่องาน" : "Name"}</option><option value="model">{thai ? "โมเดล" : "Model"}</option>
+            </select>
+            <Button variant="outline" size="icon" title={list ? (thai ? "ตารางการ์ด":"Grid") : (thai ? "รายการ":"List")} onClick={()=>setList(!list)}>{list ? <LayoutGrid/> : <List/>}</Button>
+            </div>
             {(query || taskTypeFilter !== "all") && (
               <Button variant="ghost" size="icon" className="self-end sm:self-auto" aria-label="Clear task filters" title="Clear filters" onClick={() => { setQuery(""); setTaskTypeFilter("all"); setSelectedIds([]); }}>
                 <X className="h-4 w-4" />
@@ -192,15 +214,15 @@ function TasksWorkspace() {
         {loading ? (
           <LoadingState icon={ListTodo} title={language === "th" ? "กำลังโหลดงานเทรน" : "Loading tasks"} description={t("tasks.loading.description")} />
         ) : tasks.length === 0 ? (
-          <EmptyState icon={Clock3} title="No tasks yet" description={t("tasks.empty.description")} />
+          <EmptyState icon={Clock3} title={thai ? "ยังไม่มีงานเทรน" : "No tasks yet"} description={t("tasks.empty.description")} />
         ) : visibleTasks.length === 0 ? (
-          <EmptyState icon={Search} title="No matching tasks" description={t("tasks.filter.empty")} />
+          <EmptyState icon={Search} title={thai ? "ไม่พบงาน" : "No matching tasks"} description={t("tasks.filter.empty")} />
         ) : <>
           {Object.entries({ Drafts: groups.Drafts, Active: groups.Active }).map(([label, items]) => items.length > 0 && (
           <section key={label} className="space-y-3">
-            <h2 className="text-lg font-semibold">{label}</h2>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {items.map((task) => <TaskCard key={task.id} task={task} onDelete={() => setDeleteTasks([task])} />)}
+            <h2 className="text-lg font-semibold">{thai ? label === "Drafts" ? "แบบร่าง" : "กำลังดำเนินการ" : label}</h2>
+            <div className={list ? "grid gap-2" : "grid gap-3 md:grid-cols-2 xl:grid-cols-3"}>
+              {items.map((task) => <TaskCard list={list} key={task.id} task={task} onDelete={() => setDeleteTasks([task])} />)}
             </div>
           </section>
           ))}
@@ -213,7 +235,7 @@ function TasksWorkspace() {
                     <input type="checkbox" className="size-4 cursor-pointer accent-foreground" checked={allSelected}
                       ref={el => { if (el) el.indeterminate = count > 0 && !allSelected; }}
                       onChange={event => setSelectedIds(event.target.checked ? groups.History.map(task => task.id) : [])} />
-                    {query.trim() || taskTypeFilter !== "all" ? t("tasks.selectFiltered") : t("tasks.selectAll")}
+                    {tab !== "all" || query.trim() || taskTypeFilter !== "all" ? t("tasks.selectFiltered") : t("tasks.selectAll")}
                   </label>
                   {count > 0 && <>
                     <span aria-live="polite" className="text-muted-foreground">{t("compare.selected").replace("{count}", String(count))}</span>
@@ -230,9 +252,9 @@ function TasksWorkspace() {
                 </div>
                 {count > 0 && compareHint && <p className="w-full text-xs text-muted-foreground">{compareHint}</p>}
               </div>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              <div className={list ? "grid gap-2" : "grid gap-3 md:grid-cols-2 xl:grid-cols-3"}>
                 {groups.History.map((task) => (
-                  <TaskCard
+                  <TaskCard list={list}
                     key={task.id}
                     task={task}
                     onDelete={() => setDeleteTasks([task])}

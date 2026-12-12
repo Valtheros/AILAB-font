@@ -5,7 +5,6 @@ import { BookOpenCheck, Cpu } from "lucide-react";
 import { SessionMenu } from "@/components/auth/session-menu";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { LanguageToggle } from "@/components/language-toggle";
 import { useLanguage } from "@/components/language-provider";
 import { NotificationBell } from "@/components/notification-bell";
 import { Suspense } from "react";
@@ -44,7 +43,6 @@ export function Navbar({ mobileMenuButton }: NavbarProps) {
           </Button>
           <NotificationBell />
           <Suspense fallback={null}><SessionMenu /></Suspense>
-          <LanguageToggle />
           <ThemeToggle />
         </div>
       </div>

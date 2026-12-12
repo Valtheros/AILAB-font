@@ -55,6 +55,7 @@ test('discarding staged data requires confirmation', async () => {
 test('a matching dataset is offered as a new version and submitted explicitly', async () => {
   render(<DatasetPage />);
   await screen.findByText('pictures · v1');
+  fireEvent.click(screen.getByRole('button', {name:'อัปโหลดชุดข้อมูล'}));
   const input = document.querySelector('input[type="file"]');
   if (!input) throw new Error('File input missing');
   fireEvent.change(input, { target: { files: [new File(['zip'], 'pictures.zip')] } });
@@ -67,7 +68,7 @@ test('a matching dataset is offered as a new version and submitted explicitly', 
   });
   const choice = await screen.findByLabelText('บันทึกเป็น') as HTMLSelectElement;
   expect(choice.value).toBe('collection-1');
-  fireEvent.click(screen.getByRole('button', { name: 'Import dataset' }));
+  fireEvent.click(screen.getByRole('button', { name: 'นำเข้าชุดข้อมูล' }));
   await waitFor(() => {
     const calls = vi.mocked(fetch).mock.calls;
     const request = calls.find(([url]) => String(url).endsWith('/api/datasets/import'));
@@ -92,6 +93,7 @@ test('Clear discards the staged upload on backend without touching pendingImport
 
   render(<DatasetPage />);
   expect(await screen.findByText('unfinished-ds')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name:'อัปโหลดชุดข้อมูล'}));
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;
   fireEvent.change(input, { target: { files: [new File(['zip'], 'first.zip')] } });
   act(() => {
@@ -121,7 +123,7 @@ test('Clear discards the staged upload on backend without touching pendingImport
     MockRequest.request.dispatchEvent(new Event('load'));
     MockRequest.request.dispatchEvent(new Event('loadend'));
   });
-  const importButton = await screen.findByRole('button', { name: 'Import dataset' });
+  const importButton = await screen.findByRole('button', { name: 'นำเข้าชุดข้อมูล' });
   fireEvent.click(importButton);
   expect(((await screen.findByRole('button', { name: 'ล้าง' })) as HTMLButtonElement).disabled).toBe(true);
   await act(async () => {
@@ -132,6 +134,7 @@ test('Clear discards the staged upload on backend without touching pendingImport
 test('a failed clear keeps the preview and retries the same upload token', async () => {
   render(<DatasetPage />);
   await screen.findByText('pictures · v1');
+  fireEvent.click(screen.getByRole('button', {name:'อัปโหลดชุดข้อมูล'}));
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;
   fireEvent.change(input, { target: { files: [new File(['zip'], 'retry.zip')] } });
   act(() => {
@@ -168,7 +171,8 @@ test('replacing a ZIP discards the previous staged upload token before inspectin
   try {
     render(<DatasetPage />);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', {name:'อัปโหลดชุดข้อมูล'}));
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['zip'], 'a.zip')] } });
     act(() => {
       MockRequest.request.responseText = JSON.stringify({
@@ -178,7 +182,7 @@ test('replacing a ZIP discards the previous staged upload token before inspectin
       MockRequest.request.dispatchEvent(new Event('load'));
       MockRequest.request.dispatchEvent(new Event('loadend'));
     });
-    await screen.findByRole('button', { name: 'Import dataset' });
+    await screen.findByRole('button', { name: 'นำเข้าชุดข้อมูล' });
 
     fireEvent.change(input, { target: { files: [new File(['zip'], 'b.zip')] } });
     await waitFor(() => expect(order).toEqual([
@@ -189,4 +193,37 @@ test('replacing a ZIP discards the previous staged upload token before inspectin
   } finally {
     MockRequest.prototype.open = origOpen;
   }
+});
+test("dataset selection blocks deletion of an active version", async () => {
+  render(<DatasetPage />);
+  await screen.findByText('pictures · v1');
+  expect(screen.getByRole('link',{name:'เทรนด้วยชุดนี้'}).getAttribute('href')).toBe('/tasks/new?dataset=old');
+  fireEvent.click(screen.getByRole('checkbox',{name:/เลือกทั้งหมด/}));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({activeCount:1,runCount:3}));
+  fireEvent.click(screen.getByRole('button',{name:/ลบที่เลือก/}));
+  expect(await screen.findByText(/มีงานกำลังใช้งานอยู่/)).toBeTruthy();
+  expect(screen.getByRole('button',{name:'ยืนยันการลบ'}).hasAttribute('disabled')).toBe(true);
+  expect(vi.mocked(fetch).mock.calls.some(([,init])=>init?.method==='DELETE')).toBe(false);
+});
+test("only filtered versions are deleted, after confirming all impacts", async () => {
+  const datasets = ['a-one','a-two','other'].map(name=>({
+    id:name,name,images:1,classes:[],tasks:[],formats:[],createdAt:'',size:'1 KB',
+  }));
+  vi.mocked(fetch).mockImplementation(async(input,init)=>{
+    if (init?.method === 'DELETE') return Response.json({status:'success'});
+    if (String(input).endsWith('/impact')) return Response.json({runCount:0,activeCount:0});
+    return Response.json({datasets});
+  });
+  render(<DatasetPage />);
+  await screen.findByText('a-one');
+  fireEvent.change(screen.getByRole('searchbox'), {target:{value:'a-'}});
+  fireEvent.click(screen.getByRole('checkbox',{name:/เลือกทั้งหมด/}));
+  fireEvent.click(screen.getByRole('button',{name:/ลบที่เลือก/}));
+  const confirm=screen.getByRole('button',{name:'ยืนยันการลบ'});
+  await waitFor(()=>expect(confirm.hasAttribute('disabled')).toBe(false));
+  const removed=()=>vi.mocked(fetch).mock.calls.filter(([,init])=>init?.method==='DELETE').map(([url])=>String(url).split('/').pop());
+  expect(removed()).toEqual([]);
+  fireEvent.click(confirm);
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  expect(removed()).toEqual(['a-one','a-two']);
 });

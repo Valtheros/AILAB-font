@@ -20,7 +20,7 @@ test.each(['en', 'th'])('desktop and mobile navigation omit About AILAB but reta
   for (const menu of menus) {
     expect(menu.querySelector('a[href="/overview"]')).toBeNull();
     expect(within(menu).queryByText(/About AILAB|เกี่ยวกับ AILAB/)).toBeNull();
-    for (const label of ['Annotation', 'Dashboard', 'Dataset', 'Tasks', 'Account']) {
+    for (const label of language === 'th' ? ['Annotation','ภาพรวม','ชุดข้อมูล','งานเทรน','บัญชีและตั้งค่า'] : ['Annotation', 'Dashboard', 'Dataset', 'Tasks', 'Account']) {
       expect(within(menu).getByText(label).closest('a')).toBeTruthy();
     }
     const guide = within(menu).getByText(language === 'th' ? 'คู่มือ' : 'Guide').closest('a')!;

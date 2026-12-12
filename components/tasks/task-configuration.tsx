@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import Link from 'next/link';
+import { useEffectEvent, useEffect, useId, useMemo, useState } from "react";
 import { Activity, Boxes, CheckCircle, Cpu, Database, Loader2, Play, RefreshCw, Save, Settings, ShieldCheck, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,7 +68,7 @@ function ParamInput({ spec, value, onChange, modelType, error, disabled = false 
   const labelKey = spec.key === 'epochs' ? 'config.label.epochs' : spec.key === 'batch_size' ? 'config.label.batch'
     : spec.key === 'image_size' && ['faster_rcnn', 'mask_rcnn'].includes(modelType) ? 'config.label.shortSide'
     : ['image_size', 'imgsz'].includes(spec.key) ? 'config.label.imageSize' : spec.key === 'encoder_name' ? 'config.label.encoder' : '';
-  const label = labelKey ? t(labelKey) : spec.label;
+  const label = labelKey ? t(labelKey) : t(spec.label);
   const help = spec.key === 'epochs' ? 'config.param.epochs' : spec.key === 'batch_size' ? 'config.param.batch'
     : spec.key === 'image_size' && ['faster_rcnn', 'mask_rcnn'].includes(modelType) ? 'config.param.shortSide'
     : ['image_size', 'imgsz'].includes(spec.key) ? 'config.param.imageSize'
@@ -98,7 +99,8 @@ function ParamInput({ spec, value, onChange, modelType, error, disabled = false 
   );
 }
 
-export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState, starting }: {
+export function TaskConfiguration({ newTask, config, onChange, onSave, onTrain, saveState, starting }: {
+  newTask?: boolean;
   config: TrainingConfig;
   onChange: (next: TrainingConfig, persist?: boolean) => void;
   onSave: () => Promise<void>;
@@ -107,20 +109,12 @@ export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState
   starting: boolean;
 }) {
   const { t, language } = useLanguage();
+  const [step,setStep] = useState(0);
   const [catalog, setCatalog] = useState<CVCatalog>(catalogPlaceholder);
   const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">("loading");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [datasetError, setDatasetError] = useState("");
   const [computeAvailability, setComputeAvailability] = useState(initialComputeAvailability);
-
-  useEffect(() => {
-    Promise.all([
-      fetch(`${API_URL}/api/model-catalog`).then((response) => { if (!response.ok) throw new Error(); return response.json(); }),
-      fetch(`${API_URL}/api/datasets`).then((response) => { if (!response.ok) throw new Error(); return response.json(); }),
-    ]).then(([nextCatalog, nextDatasets]) => {
-      setCatalog(nextCatalog); setDatasets(nextDatasets.datasets ?? []); setCatalogStatus("ready");
-    }).catch(() => { setCatalogStatus("error"); setDatasetError("Backend data is unavailable."); });
-  }, []);
 
   const selectedTask = getTask(catalog, config.taskType);
   const selectedModel = getModel(catalog, selectedTask.id, config.modelType);
@@ -213,7 +207,10 @@ export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState
     if (spec.key === "seed") next.seed = Number(value);
     onChange(next);
   };
-  const chooseDataset = (dataset: Dataset) => {
+  const chooseDataset = (dataset: Dataset, configOverride = config, model = selectedModel) => {
+    setDatasetError("");
+    const config = configOverride;
+    const selectedModel = model;
     if (selectedModel.id === 'deeplabv3plus' && dataset.labelSchema?.origin === 'coco' && dataset.labelSchema.numClasses) {
       onChange({ ...config, datasetName: dataset.name, params: { ...config.params, num_classes: dataset.labelSchema.numClasses, ignore_index: 255 } });
       return;
@@ -223,12 +220,45 @@ export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState
       const minimum = Math.max(0, ...dataset.maskClassIds.filter(id => id !== ignored)) + 1;
       const current = Number(config.params.num_classes ?? selectedModel.params.find(spec => spec.key === 'num_classes')?.default ?? 2);
       onChange({ ...config, datasetName: dataset.name, params: { ...config.params, num_classes: Math.max(current, minimum) } });
-    } else update('datasetName', dataset.name);
+    } else onChange({ ...config, datasetName: dataset.name });
   };
   const beginnerKeys = new Set(['architecture', 'model_size', 'encoder_name', 'image_size', 'imgsz', 'pretrained']);
   const basicModelParams = selectedModel.params.filter((spec) => beginnerKeys.has(spec.key));
   const advancedModelParams = selectedModel.params.filter((spec) => !beginnerKeys.has(spec.key));
   const advancedCommonParams = catalog.common_params.filter((spec) => !['device', 'epochs', 'batch_size'].includes(spec.key));
+
+  const seedLinkedDataset = useEffectEvent((catalog: CVCatalog, datasets: Dataset[]) => {
+    if (!newTask) return;
+    const id = new URLSearchParams(window.location.search).get("dataset");
+    if (!id) return;
+    const dataset = datasets.find(item => item.id === id);
+    if (dataset) {
+      for (const task of catalog.tasks) {
+        const model = task.models.find(m => compatible(dataset, m, task.id));
+        if (!model) continue;
+        const defaults = modelDefaults(model, catalog.common_params);
+        setStep(2);
+        chooseDataset(dataset, { ...config, taskType: task.id, modelType: model.id, modelName: model.model_name,
+          params: defaults.params, batchSize: defaults.batchSize, workers: defaults.workers, amp: defaults.amp,
+          datasetName: dataset.name }, model);
+        return;
+      }
+    }
+    setDatasetError(language === "th" ? "ใช้ชุดข้อมูลจากลิงก์ไม่ได้ กรุณาเลือกใหม่" : "Linked dataset unavailable or incompatible. Select another dataset.");
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([
+      fetch(`${API_URL}/api/model-catalog`,{signal:controller.signal}).then((response) => { if (!response.ok) throw new Error(); return response.json(); }),
+      fetch(`${API_URL}/api/datasets`,{signal:controller.signal}).then((response) => { if (!response.ok) throw new Error(); return response.json(); }),
+    ]).then(([nextCatalog, nextDatasets]) => {
+      if (controller.signal.aborted) return;
+      setCatalog(nextCatalog); setDatasets(nextDatasets.datasets ?? []); setCatalogStatus("ready");
+      seedLinkedDataset(nextCatalog, nextDatasets.datasets ?? []);
+    }).catch(() => { if (!controller.signal.aborted) setCatalogStatus("error"); });
+    return () => controller.abort();
+  }, []);
 
   if (catalogStatus === "loading") return <LoadingState icon={Settings} title={language === "th" ? "กำลังโหลดการตั้งค่า" : "Loading configuration"} />;
   if (catalogStatus === "error") return (
@@ -238,30 +268,41 @@ export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState
     </CardContent></Card>
   );
 
+  const thai = language === "th";
+  const steps = thai ? ["ประเภทงาน","โมเดล","ชุดข้อมูล","ตั้งค่า","ตรวจสอบ"] : ["Task","Model","Dataset","Settings","Review"];
+  const current: Record<string, unknown> = { ...config.params, batch_size: config.batchSize, workers: config.workers, amp: config.amp };
+  const changes = Object.entries(selectedModel.safe_defaults ?? {}).filter(([key, value]) => current[key] !== value);
   return <div className="mx-auto max-w-5xl space-y-4">
+    {newTask && <p className="break-words text-sm text-muted-foreground">{t(selectedTask.label)} · {selectedModel.label} · {selectedDataset?.name || t("tasks.noDataset")}</p>}
+    <nav className="sticky top-16 z-20 grid grid-cols-5 border-y bg-background py-2">
+      {steps.map((label,i) => <button type="button" key={label} className="flex flex-col items-center justify-center gap-1 rounded-md py-1 text-xs font-medium hover:bg-accent aria-[current=step]:bg-primary/10 aria-[current=step]:text-primary sm:flex-row sm:gap-2 sm:text-sm"
+        aria-current={newTask && i===step ? "step":undefined} onClick={() => { if(newTask){setStep(i); window.scrollTo(0,0);return;} const el = document.getElementById("step-"+i); el?.focus({preventScroll:true}); el?.scrollIntoView(); }}>
+        <span className="font-semibold text-primary">{i+1}</span>{label}
+      </button>)}
+    </nav>
     <div className="flex justify-end"><StatusBadge tone={saveState === "error" ? "warning" : "neutral"}>{t(saveState === "unsaved" ? "config.save.unsaved" : saveState === "saving" ? "config.save.saving" : saveState === "error" ? "config.save.failed" : "config.save.saved")}</StatusBadge></div>
-    <Card><CardHeader><CardTitle className="flex items-center gap-2"><Settings className="h-5 w-5" />{t('config.title.task')}</CardTitle><CardDescription>{t("config.task.description")}</CardDescription></CardHeader>
-      <CardContent className="grid gap-2 md:grid-cols-3">{catalog.tasks.map((task) => { const Icon = taskIcons[task.id] ?? Activity; const active = task.id === selectedTask.id; return <button key={task.id} onClick={() => chooseTask(task.id)} className={`rounded-md border p-4 text-left ${active ? "border-foreground bg-foreground text-background" : "hover:bg-accent"}`}><Icon className="mb-3 h-5 w-5" /><p className="font-medium">{task.label}</p><p className={`text-xs ${active ? "text-background/70" : "text-muted-foreground"}`}>{task.models.length} {t('config.models')}</p></button>; })}</CardContent>
+    <Card hidden={newTask && step !== 0} id="step-0" tabIndex={-1} className="scroll-mt-36 border-0 shadow-none"><CardHeader><CardTitle className="flex items-center gap-2"><Settings className="h-5 w-5" />{t('config.title.task')}</CardTitle><CardDescription>{t("config.task.description")}</CardDescription></CardHeader>
+      <CardContent className="grid gap-2 md:grid-cols-3">{catalog.tasks.map((task) => { const Icon = taskIcons[task.id] ?? Activity; const active = task.id === selectedTask.id; return <button key={task.id} onClick={() => chooseTask(task.id)} className={`rounded-md border p-3 text-left ${active ? "border-primary bg-primary/10 text-primary" : "hover:bg-accent"}`}><Icon className="mb-3 h-5 w-5 max-sm:hidden" /><p className="font-medium">{t(task.label)}</p><p className={`text-xs ${active ? "text-primary" : "text-muted-foreground"}`}>{task.models.length} {t('config.models')}</p></button>; })}</CardContent>
     </Card>
-    <Card><CardHeader><CardTitle className="flex items-center gap-2"><Cpu className="h-5 w-5" />{t('config.title.model')}</CardTitle><CardDescription>{t(selectedTask.description)}</CardDescription></CardHeader>
-      <CardContent className="grid gap-3 md:grid-cols-2">{selectedTask.models.map((model) => { const active = model.id === selectedModel.id; return <button key={model.id} onClick={() => chooseModel(model)} className={`rounded-md border p-4 text-left ${active ? "border-foreground bg-foreground text-background" : "hover:bg-accent"}`}><div className="flex justify-between"><p className="font-semibold">{model.label}</p>{active && <CheckCircle className="h-5 w-5" />}</div><p className={`mt-2 text-sm leading-6 ${active ? "text-background/80" : "text-muted-foreground"}`}>{t(model.reason)}</p></button>; })}</CardContent>
+    <Card hidden={newTask && step !== 1} id="step-1" tabIndex={-1} className="scroll-mt-36 border-0 shadow-none"><CardHeader><CardTitle className="flex items-center gap-2"><Cpu className="h-5 w-5" />{t('config.title.model')}</CardTitle><CardDescription>{t(selectedTask.description)}</CardDescription></CardHeader>
+      <CardContent className="grid gap-3 md:grid-cols-2">{selectedTask.models.map((model) => { const active = model.id === selectedModel.id; return <button key={model.id} onClick={() => chooseModel(model)} className={`rounded-md border p-4 text-left ${active ? "border-primary bg-primary/10 text-primary" : "hover:bg-accent"}`}><div className="flex justify-between"><p className="font-semibold">{model.label}</p>{active && <CheckCircle className="h-5 w-5" />}</div><p className={`mt-2 text-sm leading-6 ${active ? "text-primary" : "text-muted-foreground"}`}>{t(model.reason)}</p></button>; })}</CardContent>
     </Card>
-    <Card><CardHeader><CardTitle className="flex items-center gap-2"><Database className="h-5 w-5" />{t('config.title.dataset')}</CardTitle><CardDescription>{t("config.dataset.description")}</CardDescription></CardHeader>
-      <CardContent className="space-y-2">{datasetError && <p className="text-sm text-destructive">{datasetError}</p>}{datasetsForModel.map((dataset) => { const active = dataset.name === config.datasetName; const duplicate = datasetsForModel.filter(other => (other.collectionName || other.name) === (dataset.collectionName || dataset.name) && other.version === dataset.version).length > 1; return <button key={dataset.id} onClick={() => chooseDataset(dataset)} className={`w-full rounded-md border p-4 text-left ${active ? "border-foreground bg-accent" : "hover:bg-accent/60"}`}><div className="flex flex-wrap justify-between gap-2"><span className="break-all font-medium">{dataset.collectionName || dataset.name}{dataset.version ? ` · v${dataset.version}` : ""}{duplicate && ` · ${dataset.collectionId?.slice(0, 8) || dataset.id.slice(0, 8)}`}</span>{active && <StatusBadge tone="success">{t('config.selected')}</StatusBadge>}</div><p className="mt-1 text-xs text-muted-foreground">{dataset.images.toLocaleString()} {t('config.images')} - {dataset.canonicalTask ?? dataset.datasetTask ?? "dataset"} - {dataset.canonicalFormat ?? "source"}</p></button>; })}{datasetsForModel.length === 0 && <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">{t("tasks.dataset.empty")}</p>}</CardContent>
+    <Card hidden={newTask && step !== 2} id="step-2" tabIndex={-1} className="scroll-mt-36 border-0 shadow-none"><CardHeader><CardTitle className="flex items-center gap-2"><Database className="h-5 w-5" />{t('config.title.dataset')}</CardTitle><CardDescription>{t("config.dataset.description")}</CardDescription></CardHeader>
+      <CardContent className="space-y-2">{datasetError && <p className="text-sm text-destructive">{datasetError}</p>}{datasetsForModel.map((dataset) => { const active = dataset.name === config.datasetName; const duplicate = datasetsForModel.filter(other => (other.collectionName || other.name) === (dataset.collectionName || dataset.name) && other.version === dataset.version).length > 1; return <button key={dataset.id} onClick={() => chooseDataset(dataset)} className={`w-full rounded-md border p-4 text-left ${active ? "border-foreground bg-accent" : "hover:bg-accent/60"}`}><div className="flex flex-wrap justify-between gap-2"><span className="break-all font-medium">{dataset.collectionName || dataset.name}{dataset.version ? ` · v${dataset.version}` : ""}{duplicate && ` · ${dataset.collectionId?.slice(0, 8) || dataset.id.slice(0, 8)}`}</span>{active && <StatusBadge tone="success">{t('config.selected')}</StatusBadge>}</div><p className="mt-1 text-xs text-muted-foreground">{dataset.images.toLocaleString()} {t('config.images')} - {dataset.canonicalTask ?? dataset.datasetTask ?? "dataset"} - {dataset.canonicalFormat ?? "source"}</p></button>; })}{datasetsForModel.length === 0 && <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">{t("tasks.dataset.empty")} <Link className="underline" href="/dataset">{thai ? "จัดการชุดข้อมูล" : "Manage datasets"}</Link></p>}</CardContent>
     </Card>
-    <Card><CardHeader><CardTitle>{t('config.title.run')}</CardTitle><CardDescription>{t("config.run.description")}</CardDescription></CardHeader>
+    <Card hidden={newTask && step !== 3} id="step-3" tabIndex={-1} className="scroll-mt-36 border-0 shadow-none"><CardHeader><CardTitle>{t('config.title.run')}</CardTitle><CardDescription>{t("config.run.description")}</CardDescription></CardHeader>
       <CardContent className="grid gap-5 md:grid-cols-2 lg:grid-cols-3"><div className="space-y-2"><Label htmlFor="task-project-name">{t('config.projectName')}</Label><Input id="task-project-name" value={config.projectName} onChange={(event) => update("projectName", event.target.value)} /></div><ExecutionSelector value={config.execution} onAvailabilityChange={setComputeAvailability} onChange={(execution) => onChange({ ...config, execution, device: execution.mode === 'cpu' ? 'cpu' : '0', deviceSelection: execution.mode === 'auto' ? 'auto' : 'manual' })} />{catalog.common_params.filter((spec) => ['epochs', 'batch_size'].includes(spec.key)).map((spec) => <ParamInput key={spec.key} modelType={selectedModel.id} spec={spec} value={commonValue(spec)} error={fieldErrors[spec.key]} onChange={(value) => updateCommon(spec, value)} />)}</CardContent>
     </Card>
-    <Card><CardHeader><CardTitle>{t('config.title.parameters')}: {selectedModel.label}</CardTitle><CardDescription>{t("config.params.description")}</CardDescription></CardHeader>
+    <Card hidden={newTask && step !== 3} className="border-0 shadow-none"><CardHeader><CardTitle>{t('config.title.parameters')}: {selectedModel.label}</CardTitle><CardDescription>{t("config.params.description")}</CardDescription></CardHeader>
       <CardContent className="space-y-5">
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">{basicModelParams.map((spec) => <ParamInput key={spec.key} modelType={selectedModel.id} spec={spec} value={config.params[spec.key] ?? spec.default} error={fieldErrors[spec.key]} onChange={(value) => updateParam(spec.key, value)} />)}</div>
         {(advancedCommonParams.length > 0 || advancedModelParams.length > 0) && <details className="border-t pt-4"><summary className="cursor-pointer text-sm font-medium">{t('config.advanced')}{[...advancedCommonParams, ...advancedModelParams].some(spec => fieldErrors[spec.key]) && <span className="ml-2 text-destructive">{language === 'th' ? 'มีค่าที่ต้องแก้ไข' : 'Values need attention'}</span>}</summary><p className="mt-2 text-xs text-muted-foreground">{t('config.advanced.description')}</p><div className="mt-4 grid gap-5 md:grid-cols-2 lg:grid-cols-3">{advancedCommonParams.map((spec) => <ParamInput key={spec.key} modelType={selectedModel.id} spec={spec} value={commonValue(spec)} error={fieldErrors[spec.key]} onChange={(value) => updateCommon(spec, value)} />)}{advancedModelParams.map((spec) => { const locked = datasetControlsMasks && ['num_classes', 'ignore_index'].includes(spec.key); const value = locked ? (spec.key === 'num_classes' ? Number(labelSchema?.numClasses) : 255) : config.params[spec.key] ?? spec.default; return <ParamInput key={spec.key} modelType={selectedModel.id} spec={spec} value={value} error={fieldErrors[spec.key]} disabled={locked} onChange={(next) => updateParam(spec.key, next)} />; })}</div></details>}
       </CardContent>
     </Card>
-    <Card><CardHeader><div className="flex flex-wrap justify-between gap-3"><div><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5" />Memory Safety</CardTitle><CardDescription>{t("Helps prevent memory errors before training starts.")}</CardDescription></div><StatusBadge tone={!memory ? "neutral" : memory.ok && memory.warnings.length === 0 ? "success" : "warning"}>{t(memoryStatus)}</StatusBadge></div></CardHeader>
+    <Card hidden={newTask && step !== 4} id="step-4" tabIndex={-1} className="scroll-mt-36"><CardHeader><div className="flex flex-wrap justify-between gap-3"><div><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5" />{thai?"ตรวจหน่วยความจำ":"Memory Safety"}</CardTitle><CardDescription>{t("Helps prevent memory errors before training starts.")}</CardDescription></div><StatusBadge tone={!memory ? "neutral" : memory.ok && memory.warnings.length === 0 ? "success" : "warning"}>{t(memoryStatus)}</StatusBadge></div></CardHeader>
       <CardContent className="space-y-4">
         {!memory && <p role="status" className="text-sm text-muted-foreground">{parametersInvalid ? (language === 'th' ? 'แก้ไขค่าพารามิเตอร์ก่อนตรวจหน่วยความจำ' : 'Correct invalid parameters before checking memory.') : t(preview ? "config.memory.retry" : "config.memory.checking")}</p>}
-        {memory && <div className="flex flex-wrap gap-2"><Badge variant="secondary">{memory.device}</Badge><Badge variant="secondary">batch_size {memory.batchSize}</Badge></div>}
+        {memory && <div className="flex flex-wrap gap-2"><Badge variant="secondary">{memory.device}</Badge><Badge variant="secondary">{thai?"ภาพต่อขั้น":"Batch size"} {memory.batchSize}</Badge></div>}
         {memory && (
           <div className={`flex items-start gap-2 rounded-md border p-3 text-sm ${memory.ok && memory.isWithinLimit ? "border-emerald-500/40 bg-emerald-500/10" : "border-amber-500/40 bg-amber-500/10"}`}>
             {memory.isWithinLimit ? <ShieldCheck aria-hidden="true" className="h-5 w-5 shrink-0" /> : <TriangleAlert aria-hidden="true" className="h-5 w-5 shrink-0" />}
@@ -278,14 +319,17 @@ export function TaskConfiguration({ config, onChange, onSave, onTrain, saveState
           </div>
         )}
         {preview && !memory && !parametersInvalid && <Button variant="outline" onClick={() => { setResourcePreview(null); setResourceCheckAttempt((attempt) => attempt + 1); }}><RefreshCw className="h-4 w-4" />{t("config.memory.retryButton")}</Button>}
-        <Button variant="outline" onClick={() => { const next = { ...config, params: { ...config.params } }; for (const [key, value] of Object.entries(selectedModel.safe_defaults ?? {})) { next.params[key] = value; if (key === "batch_size") next.batchSize = Number(value); if (key === "workers") next.workers = Number(value); if (key === "amp") next.amp = Boolean(value); } onChange(next); }}>{t('Apply safe settings')}</Button></CardContent>
+        {changes.length > 0 && <div className="space-y-2"><p className="text-xs text-muted-foreground">{changes.map(([k,v]) => `${k}: ${current[k] ?? "-"} → ${v}`).join(" · ")}</p><Button variant="outline" onClick={() => { const next = { ...config, params: { ...config.params } }; for (const [key, value] of Object.entries(selectedModel.safe_defaults ?? {})) { next.params[key] = value; if (key === "batch_size") next.batchSize = Number(value); if (key === "workers") next.workers = Number(value); if (key === "amp") next.amp = Boolean(value); } onChange(next); }}>{t('Apply safe settings')}</Button></div>}</CardContent>
     </Card>
-    <div className="flex flex-col justify-end gap-2 pb-8 sm:flex-row">
-      {trainBlockReason && <p role="status" className="self-center text-sm text-muted-foreground">{t(trainBlockReason)}</p>}
+    {newTask && step===4 && <p className="text-sm">{selectedModel.label} · {config.epochs} {thai?"รอบ":"epochs"}</p>}
+    <div className="flex flex-wrap items-center justify-end gap-2 pb-8">
+      {newTask && step>0 && <Button variant="ghost" onClick={()=>{setStep(step-1);window.scrollTo(0,0)}}>{thai?"ย้อนกลับ":"Back"}</Button>}
+      {newTask && step<4 && <Button onClick={()=>{setStep(step+1);window.scrollTo(0,0)}} disabled={step===2 && !selectedDataset || step===3 && parametersInvalid}>{thai?"ถัดไป":"Next"}</Button>}
+      {(!newTask || step===4 || step===2 && !selectedDataset || step===3 && parametersInvalid) && trainBlockReason && <p role="status" className="self-center text-sm text-muted-foreground">{t(trainBlockReason)}</p>}
       <Button variant="outline" size="lg" onClick={() => void onSave().catch(() => undefined)} disabled={parametersInvalid || saveState === "saving" || saveState === "saved"}>
         {saveState === "saving" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{t('config.save.button')}
       </Button>
-      <Button size="lg" onClick={onTrain} disabled={starting || saveState !== "saved" || !config.datasetName || !memory?.ok || !['ready', 'busy'].includes(readiness)}>{starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}{t('config.train.button')}</Button>
+      <Button className={newTask && step<4?"hidden":""} size="lg" onClick={onTrain} disabled={starting || saveState !== "saved" || !config.datasetName || !memory?.ok || !['ready', 'busy'].includes(readiness)}>{starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}{t('config.train.button')}</Button>
     </div>
   </div>;
 }

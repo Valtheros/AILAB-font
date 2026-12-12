@@ -1,5 +1,8 @@
 "use client";
 
+import { DialogClose } from "@radix-ui/react-dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { DialogTrigger } from "@radix-ui/react-dialog";
 import Link from "next/link";
 import { LogIn, LogOut, Undo2, UserRound } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -10,7 +13,7 @@ import { authHref } from "@/lib/auth-redirect";
 
 export function SessionMenu() {
   const router = useRouter();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const pathname = usePathname();
   const search = useSearchParams().toString();
   const { data: session, isPending } = authClient.useSession();
@@ -38,12 +41,17 @@ export function SessionMenu() {
 
   return (
     <div className="flex items-center gap-2">
-      <Button asChild className="hidden max-w-48 sm:inline-flex" size="sm" variant="outline">
-        <Link href="/account">
-          <UserRound className="h-4 w-4" />
-          <span className="truncate">{session.user.name || session.user.email}</span>
-        </Link>
-      </Button>
+      <Dialog>
+        <DialogTrigger asChild><Button variant="outline" className="max-w-44 max-sm:size-9" aria-label={language === "th" ? "บัญชี" : "Account"}>
+          <UserRound /><span className="hidden truncate sm:inline">{session.user.name || session.user.email}</span>
+        </Button></DialogTrigger>
+        <DialogContent className="max-w-sm" aria-describedby={undefined}>
+          <DialogTitle className="break-all pr-6">{session.user.name || session.user.email}</DialogTitle>
+          <DialogClose asChild><Button asChild variant="outline"><Link href="/account">{language === "th" ? "ตั้งค่าบัญชี" : "Account settings"}</Link></Button></DialogClose>
+          <DialogClose asChild><Button asChild variant="outline"><Link href="/account#language">ภาษา / Language</Link></Button></DialogClose>
+          <Button variant="ghost" onClick={signOutToHome}><LogOut />{t("public.signout")}</Button>
+        </DialogContent>
+      </Dialog>
       {impersonatedBy && (
         <Button
           aria-label="Stop impersonating"
@@ -61,14 +69,7 @@ export function SessionMenu() {
           <Undo2 className="h-4 w-4" />
         </Button>
       )}
-      <Button
-        aria-label={t("public.signout")}
-        onClick={signOutToHome}
-        size="icon"
-        variant="outline"
-      >
-        <LogOut className="h-4 w-4" />
-      </Button>
+
     </div>
   );
 }
