@@ -5,13 +5,10 @@ import { useRouter } from "next/navigation";
 import { BarChart3, CalendarClock, Clock3, Cpu, Database, ListTodo, Plus, Search, Trash2, X } from "lucide-react";
 import { MainLayout } from "@/components/MainLayout";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { DeleteTasksDialog } from "@/components/tasks/delete-tasks-dialog";
 import { CompareRunsDialog } from "@/components/tasks/compare-runs-dialog";
 import { EmptyState } from "@/components/workspace/empty-state";
 import { LoadingState } from "@/components/workspace/loading-state";
@@ -32,63 +29,48 @@ function tone(status: string): StatusTone {
   return "neutral";
 }
 
-function TaskCard({ task, onDelete, selectable = false, selected = false, onToggleSelect }: { task: TrainingTask; onDelete: () => void; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void }) {
+function TaskCard({ task, onDelete, selected = false, onToggleSelect }: { task: TrainingTask; onDelete: () => void; selected?: boolean; onToggleSelect?: () => void }) {
   const router = useRouter();
-  const updated = task.updatedAt ? new Date(task.updatedAt).toLocaleString() : "-";
+  const { language, t } = useLanguage();
+  const updated = task.updatedAt ? new Date(task.updatedAt).toLocaleString(language === "th" ? "th-TH" : "en-GB", {
+    dateStyle: "medium", timeStyle: "short",
+  }) : "-";
+  const model = task.modelName || task.modelType;
+  const dataset = task.datasetName || t("tasks.noDataset");
   return (
-    <Card className={`min-w-0 cursor-pointer overflow-hidden transition-colors hover:border-foreground/40 hover:bg-accent/30 ${selected ? "border-foreground ring-1 ring-foreground" : ""}`} onClick={() => router.push(`/tasks/${task.id}`)}>
-      <CardHeader className="gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-3">
-            {selectable && (
-              <input
-                type="checkbox"
-                checked={selected}
-                aria-label={`Select ${task.displayName} for comparison`}
-                className="mt-1.5 h-4 w-4 shrink-0 cursor-pointer accent-foreground"
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) => {
-                  event.stopPropagation();
-                  onToggleSelect?.();
-                }}
-              />
-            )}
-            <div className="min-w-0">
-              <CardTitle className="break-words text-lg">{task.displayName}</CardTitle>
-              <CardDescription className="mt-1 capitalize">{task.taskType.replaceAll("_", " ")}</CardDescription>
-            </div>
-          </div>
-          <StatusBadge className="shrink-0" tone={tone(task.status)}>{task.status}</StatusBadge>
+    <Card className={`relative min-w-0 gap-4 p-4 pb-2 transition-colors hover:border-foreground/40 ${selected ? "border-foreground bg-accent/50 ring-1 ring-foreground" : ""}`}>
+      <div className="flex items-start gap-2">
+        {onToggleSelect && (
+          <label className="relative z-10 -my-2.5 -ml-3 -mr-1.5 flex size-11 shrink-0 cursor-pointer items-center justify-center">
+            <input type="checkbox" checked={selected} aria-label={t("tasks.selectName").replace("{name}", task.displayName)}
+              className="size-4 cursor-pointer accent-foreground" onChange={onToggleSelect} />
+          </label>
+        )}
+        <div className="min-w-0 flex-1">
+          <button type="button" className="block text-left font-semibold leading-6 [overflow-wrap:anywhere] after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2"
+            onClick={() => router.push(`/tasks/${task.id}`)}>{task.displayName}</button>
+          <p className="text-sm capitalize text-muted-foreground">{task.taskType.replaceAll("_", " ")}</p>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="min-w-0 rounded-md border bg-background/70 p-3">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground"><Cpu className="h-3.5 w-3.5" />Model</div>
-            <p className="mt-1 break-all text-sm font-semibold">{task.modelName || task.modelType}</p>
-          </div>
-          <div className="min-w-0 rounded-md border bg-background/70 p-3">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground"><Database className="h-3.5 w-3.5" />Dataset</div>
-            <p className="mt-1 truncate text-sm font-semibold" title={task.datasetName || "No dataset selected"}>{task.datasetName || "Not selected"}</p>
-          </div>
+        <StatusBadge className="shrink-0" tone={tone(task.status)}>{task.status}</StatusBadge>
+      </div>
+      <dl className="mt-auto grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+        <dt className="flex items-center gap-2 text-muted-foreground"><Cpu className="size-3.5" />{t("config.title.model")}</dt>
+        <dd className="truncate font-medium" title={model}>{model}</dd>
+        <dt className="flex items-center gap-2 text-muted-foreground"><Database className="size-3.5" />{t("config.title.dataset")}</dt>
+        <dd className="truncate font-medium" title={dataset}>{dataset}</dd>
+      </dl>
+      <div className="flex min-h-11 items-center justify-between gap-1 border-t text-xs text-muted-foreground">
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          <span>{task.epochs} {task.epochs === 1 ? "epoch" : "epochs"}</span>
+          <span className="flex items-center gap-1.5"><CalendarClock className="size-3.5" />{updated}</span>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-xs text-muted-foreground">
-          <div className="flex flex-wrap items-center gap-4">
-            <span>{task.epochs} epochs</span>
-            <span className="flex items-center gap-1.5"><CalendarClock className="h-3.5 w-3.5" />{updated}</span>
-          </div>
-          {!ACTIVE.has(task.status) && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Delete ${task.displayName}`}
-            onClick={(event) => { event.stopPropagation(); onDelete(); }}
-          >
-            <Trash2 className="h-4 w-4" />
+        {!ACTIVE.has(task.status) && (
+          <Button variant="ghost" size="icon" className="relative -mr-2 size-11 hover:text-destructive"
+            aria-label={t("tasks.deleteName").replace("{name}", task.displayName)} title={t("tasks.delete")} onClick={onDelete}>
+            <Trash2 />
           </Button>
-          )}
-        </div>
-      </CardContent>
+        )}
+      </div>
     </Card>
   );
 }
@@ -103,7 +85,7 @@ function TasksWorkspace() {
   const [tasks, setTasks] = useState<TrainingTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [deleteTask, setDeleteTask] = useState<TrainingTask | null>(null);
+  const [deleteTasks, setDeleteTasks] = useState<TrainingTask[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -144,27 +126,17 @@ function TasksWorkspace() {
     History: visibleTasks.filter((task) => task.status !== "draft" && !ACTIVE.has(task.status)),
   }), [visibleTasks]);
 
-  // Only finished runs carry metrics, so selection is limited to History.
-  const comparable = useMemo(
-    () => groups.History.filter((task) => task.status === "completed" && task.runSlug),
-    [groups.History],
-  );
-  const selectedTasks = useMemo(
-    () => comparable.filter((task) => selectedIds.includes(task.id)),
-    [comparable, selectedIds],
-  );
-  const selectedDatasets = new Set(selectedTasks.map((task) => task.datasetName || ""));
-  const sameDataset = selectedDatasets.size === 1;
-  const canCompare = selectedTasks.length >= 2 && selectedTasks.length <= 4 && sameDataset;
-  const compareHint = !selectedTasks.length
-    ? ""
-    : selectedTasks.length < 2
-      ? t("compare.hint.needTwo")
-      : selectedTasks.length > 4
-        ? t("compare.hint.maxFour")
-        : !sameDataset
-          ? t("compare.hint.sameDataset")
-          : "";
+  const selected = new Set(selectedIds);
+  const selectedTasks = groups.History.filter(task => selected.has(task.id));
+  const count = selectedTasks.length;
+  const allSelected = count > 0 && count === groups.History.length;
+  const comparable = selectedTasks.every(task => task.status === "completed" && task.runSlug && task.datasetName);
+  const sameDataset = new Set(selectedTasks.map(task => task.datasetName)).size === 1;
+  const canCompare = count >= 2 && count <= 4 && comparable && sameDataset;
+  const compareHint = count > 4 ? t("compare.hint.maxFour")
+    : !comparable ? t("compare.hint.completed")
+    : count < 2 ? t("compare.hint.needTwo")
+    : !sameDataset ? t("compare.hint.sameDataset") : "";
 
   const toggleSelect = (task: TrainingTask) => {
     setSelectedIds((current) =>
@@ -172,16 +144,9 @@ function TasksWorkspace() {
     );
   };
 
-  const confirmDelete = async () => {
-    if (!deleteTask) return;
-    const response = await fetch(`${API_URL}/api/tasks/${deleteTask.id}`, { method: "DELETE" });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      setError(data.detail || "Could not delete task");
-    } else {
-      setTasks((current) => current.filter((task) => task.id !== deleteTask.id));
-    }
-    setDeleteTask(null);
+  const removeDeleted = (ids: Set<string>) => {
+    setTasks(current => current.filter(task => !ids.has(task.id)));
+    setSelectedIds(current => current.filter(id => !ids.has(id)));
   };
 
   return (
@@ -201,12 +166,12 @@ function TasksWorkspace() {
               <Input
                 className="pl-9"
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => { setQuery(event.target.value); setSelectedIds([]); }}
                 placeholder={t("tasks.filter.search")}
                 aria-label="Search tasks"
               />
             </div>
-            <Select value={taskTypeFilter} onValueChange={(value) => setTaskTypeFilter(value as TaskTypeFilter)}>
+            <Select value={taskTypeFilter} onValueChange={(value) => { setTaskTypeFilter(value as TaskTypeFilter); setSelectedIds([]); }}>
               <SelectTrigger className="w-full sm:w-56" aria-label="Filter tasks by task type">
                 <SelectValue />
               </SelectTrigger>
@@ -218,7 +183,7 @@ function TasksWorkspace() {
               </SelectContent>
             </Select>
             {(query || taskTypeFilter !== "all") && (
-              <Button variant="ghost" size="icon" className="self-end sm:self-auto" aria-label="Clear task filters" title="Clear filters" onClick={() => { setQuery(""); setTaskTypeFilter("all"); }}>
+              <Button variant="ghost" size="icon" className="self-end sm:self-auto" aria-label="Clear task filters" title="Clear filters" onClick={() => { setQuery(""); setTaskTypeFilter("all"); setSelectedIds([]); }}>
                 <X className="h-4 w-4" />
               </Button>
             )}
@@ -235,44 +200,43 @@ function TasksWorkspace() {
           <section key={label} className="space-y-3">
             <h2 className="text-lg font-semibold">{label}</h2>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {items.map((task) => <TaskCard key={task.id} task={task} onDelete={() => setDeleteTask(task)} />)}
+              {items.map((task) => <TaskCard key={task.id} task={task} onDelete={() => setDeleteTasks([task])} />)}
             </div>
           </section>
           ))}
           {groups.History.length > 0 && (
             <section className="space-y-3">
-              <h2 className="text-lg font-semibold">History ({groups.History.length})</h2>
-              {comparable.length >= 2 && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-accent/30 p-3">
-                  <div className="min-w-0 text-sm">
-                    <p className="font-medium">
-                      {t("compare.selected").replace("{count}", String(selectedTasks.length))}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {compareHint || t("compare.hint.ready")}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    {selectedTasks.length > 0 && (
-                      <Button variant="ghost" onClick={() => setSelectedIds([])}>
-                        {t("compare.button.clear")}
-                      </Button>
-                    )}
-                    <Button disabled={!canCompare} onClick={() => setCompareOpen(true)}>
-                      <BarChart3 className="h-4 w-4" />
-                      {t("compare.button.compare")}
-                    </Button>
-                  </div>
+              <h2 className="text-lg font-semibold">{t("tasks.history")} <span className="text-sm text-muted-foreground">({groups.History.length})</span></h2>
+              <div className="sticky top-16 z-20 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-y bg-background py-2">
+                <div className="flex flex-wrap items-center gap-x-3 text-sm">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+                    <input type="checkbox" className="size-4 cursor-pointer accent-foreground" checked={allSelected}
+                      ref={el => { if (el) el.indeterminate = count > 0 && !allSelected; }}
+                      onChange={event => setSelectedIds(event.target.checked ? groups.History.map(task => task.id) : [])} />
+                    {query.trim() || taskTypeFilter !== "all" ? t("tasks.selectFiltered") : t("tasks.selectAll")}
+                  </label>
+                  {count > 0 && <>
+                    <span aria-live="polite" className="text-muted-foreground">{t("compare.selected").replace("{count}", String(count))}</span>
+                    <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])}>{t("compare.button.clear")}</Button>
+                  </>}
                 </div>
-              )}
+                <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+                  <Button variant="outline" className="max-sm:flex-1" disabled={!canCompare} title={compareHint} onClick={() => setCompareOpen(true)}>
+                    <BarChart3 />{t("compare.button.compare")}
+                  </Button>
+                  <Button variant={count ? "destructive" : "outline"} className="max-sm:flex-1" disabled={!count} onClick={() => setDeleteTasks(selectedTasks)}>
+                    <Trash2 />{t("tasks.deleteSelected")}
+                  </Button>
+                </div>
+                {count > 0 && compareHint && <p className="w-full text-xs text-muted-foreground">{compareHint}</p>}
+              </div>
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {groups.History.map((task) => (
                   <TaskCard
                     key={task.id}
                     task={task}
-                    onDelete={() => setDeleteTask(task)}
-                    selectable={comparable.some((item) => item.id === task.id)}
-                    selected={selectedIds.includes(task.id)}
+                    onDelete={() => setDeleteTasks([task])}
+                    selected={selected.has(task.id)}
                     onToggleSelect={() => toggleSelect(task)}
                   />
                 ))}
@@ -289,14 +253,7 @@ function TasksWorkspace() {
           runIds={selectedTasks.map((task) => task.id)}
         />
       )}
-      <AlertDialog open={Boolean(deleteTask)} onOpenChange={(open) => !open && setDeleteTask(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>Delete task?</AlertDialogTitle>
-            <AlertDialogDescription>This removes {deleteTask?.displayName} and its stored results. This cannot be undone.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={confirmDelete}>Delete</AlertDialogAction></AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {deleteTasks.length > 0 && <DeleteTasksDialog tasks={deleteTasks} onDeleted={removeDeleted} onClose={() => setDeleteTasks([])} />}
     </>
   );
 }
