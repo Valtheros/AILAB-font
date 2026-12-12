@@ -32,7 +32,14 @@ export function LanguageToggle({ className }: { className?: string }) {
               ? "bg-foreground text-background hover:bg-foreground/90"
               : "bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
           )}
-          onClick={() => setLanguage(option.value)}
+          onClick={() => {
+            if (option.value === language) return;
+            setLanguage(option.value);
+            const url = new URL(window.location.href);
+            const path = url.pathname.replace(/^\/th(?=\/|$)/, "") || "/";
+            url.pathname = option.value === "th" ? "/th" + (path === "/" ? "" : path) : path;
+            window.location.replace(url);
+          }}
           size="sm"
           type="button"
           variant="ghost"

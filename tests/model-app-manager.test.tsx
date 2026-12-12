@@ -72,13 +72,14 @@ test('shows live search results under the input after typing pauses', async () =
   expect(road.getAttribute('aria-pressed')).toBe('true');
 
   fireEvent.change(search, { target: { value: 'missing' } });
+  expect(screen.queryByLabelText('App name')).toBeNull();
   act(() => vi.advanceTimersByTime(250));
   expect(screen.queryByRole('button', { name: /Road model/ })).toBeNull();
   expect(screen.getAllByText('No matching models').some(element => !element.classList.contains('sr-only'))).toBe(true);
 
   fireEvent.change(search, { target: { value: '' } });
   act(() => vi.advanceTimersByTime(250));
-  expect(screen.getByRole('button', { name: /Road model/, pressed: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Road model/, pressed: false })).toBeTruthy();
   expect(screen.getByRole('button', { name: /Other model/ })).toBeTruthy();
   expect(fetchMock.mock.calls.filter(([url]) => url === '/api/tasks')).toHaveLength(1);
 });

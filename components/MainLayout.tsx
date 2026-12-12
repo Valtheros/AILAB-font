@@ -12,6 +12,7 @@ interface MainLayoutProps {
 
 export function MainLayout({ children, showSidebar = true }: MainLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   const closeSidebar = useCallback(() => {
@@ -27,10 +28,10 @@ export function MainLayout({ children, showSidebar = true }: MainLayoutProps) {
           ) : null
         }
       />
-      {showSidebar && <Suspense fallback={null}><Sidebar isOpen={sidebarOpen} onClose={closeSidebar} menuButtonRef={menuButtonRef} /></Suspense>}
+      {showSidebar && <Suspense fallback={null}><Sidebar collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} isOpen={sidebarOpen} onClose={closeSidebar} menuButtonRef={menuButtonRef} /></Suspense>}
       <main
         className={`pt-16 transition-[padding] duration-300 ${
-          showSidebar ? "lg:pl-64" : ""
+          showSidebar ? collapsed ? "lg:pl-20" : "lg:pl-64" : ""
         }`}
       >
         <div className="min-h-[calc(100vh-4rem)] p-4 md:p-6 xl:p-8">

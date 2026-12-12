@@ -8,9 +8,6 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
 } from "@/components/ui/card";
 import { FieldError } from "@/components/auth/field-error";
 import { Input } from "@/components/ui/input";
@@ -66,7 +63,7 @@ function isEmailNotVerifiedError(error: AuthClientError | null | undefined) {
 export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; microsoftEnabled?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const callbackURL = useMemo(
     () => safeCallbackURL(searchParams.get("callbackURL")),
     [searchParams]
@@ -305,14 +302,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
 
   return (
     <Card className="w-full max-w-md">
-      <CardHeader>
-        <CardTitle>{isSignup ? "Create account" : "Sign in"}</CardTitle>
-        <CardDescription>
-          {isSignup
-            ? t("auth.form.signupDescription")
-            : t("auth.form.loginDescription")}
-        </CardDescription>
-      </CardHeader>
+
       <CardContent>
         {microsoftEnabled && <div className="mb-4 space-y-2">
           <Button className="min-h-11 w-full" variant="outline" type="button"
@@ -322,6 +312,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
             {t("auth.microsoft.continue")}
           </Button>
           <p className="text-xs leading-5 text-muted-foreground">{t("auth.microsoft.verification")}</p>
+          <div className="flex items-center gap-3 pt-3 text-xs text-muted-foreground"><hr className="flex-1" />{t("auth.orEmail")}<hr className="flex-1" /></div>
         </div>}
         {googleEnabled && (
           <Button
@@ -407,7 +398,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
           <form className="grid gap-4" noValidate onSubmit={onSubmit}>
             {isSignup && (
               <div className="grid gap-2">
-                <Label htmlFor="name">Name</Label>
+                <Label htmlFor="name">{language==="th"?"ชื่อ":"Name"}</Label>
                 <Input
                   aria-describedby={
                     fieldErrors.name ? fieldErrorIds.name : undefined
@@ -429,7 +420,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
                     setError("");
                     clearFieldError("name");
                   }}
-                  placeholder="Your name"
+                  placeholder={language==="th"?"ชื่อของคุณ":"Your name"}
                   required
                   value={name}
                 />
@@ -437,7 +428,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
               </div>
             )}
             <div className="grid gap-2">
-              <Label htmlFor="email">Email</Label>
+              <Label htmlFor="email">{language==="th"?"อีเมล":"Email"}</Label>
               <Input
                 aria-describedby={
                   fieldErrors.email ? fieldErrorIds.email : undefined
@@ -468,7 +459,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
               <FieldError id={fieldErrorIds.email} message={fieldErrors.email} />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{language==="th"?"รหัสผ่าน":"Password"}</Label>
               <PasswordInput
                 aria-describedby={
                   fieldErrors.password ? fieldErrorIds.password : undefined
@@ -505,7 +496,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
                   className="text-sm font-medium text-foreground underline-offset-4 hover:underline"
                   href={`/forgot-password?email=${encodeURIComponent(email)}`}
                 >
-                  Forgot password?
+                  {language==="th"?"ลืมรหัสผ่าน?":"Forgot password?"}
                 </Link>
               </div>
             )}
@@ -515,7 +506,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
               ) : (
                 <ArrowRight className="h-4 w-4" />
               )}
-              {isSignup ? "Create account" : "Sign in"}
+              {language==="th" ? isSignup?"สร้างบัญชี":"เข้าสู่ระบบ" : isSignup ? "Create account" : "Sign in"}
             </Button>
           </form>
         )}
@@ -525,7 +516,7 @@ export function AuthForm({ mode, microsoftEnabled = false }: { mode: AuthMode; m
             className="font-medium text-foreground underline-offset-4 hover:underline"
             href={`${isSignup ? "/login" : "/signup"}?callbackURL=${encodeURIComponent(callbackURL)}`}
           >
-            {isSignup ? "Sign in" : "Create one"}
+            {language==="th" ? isSignup?"เข้าสู่ระบบ":"สมัครสมาชิก" : isSignup ? "Sign in" : "Create one"}
           </Link>
         </p>
       </CardContent>

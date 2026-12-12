@@ -4,7 +4,7 @@ import DatasetPage from '@/app/dataset/page';
 import { translate } from '@/lib/i18n';
 
 vi.mock('@/components/MainLayout', () => ({ MainLayout: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
-vi.mock('@/components/language-provider', () => ({ useLanguage: () => ({ t: (key: string) => translate('th', key) }) }));
+vi.mock('@/components/language-provider', () => ({ useLanguage: () => ({ language:'th', t: (key: string) => translate('th', key) }) }));
 
 class MockUpload extends EventTarget {}
 class MockRequest extends EventTarget {
@@ -36,6 +36,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function selectZip(file = new File(['zip'], 'dataset.zip', { type: 'application/zip' })) {
+  if (!document.querySelector('input[type=file]')) fireEvent.click(screen.getByRole('button', {name:'อัปโหลดชุดข้อมูล'}));
   const input = document.querySelector('input[type="file"]');
   if (!input) throw new Error('File input missing');
   fireEvent.change(input, { target: { files: [file] } });
@@ -100,14 +101,14 @@ test('allows a long inspection after upload and shows the import preview on succ
     request.dispatchEvent(new Event('loadend'));
   });
   vi.useRealTimers();
-  expect(await screen.findByRole('button', { name: 'Import dataset' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: 'นำเข้าชุดข้อมูล' })).toBeTruthy();
 });
 
 test('allows cancellation during upload and does not start a second upload on drop', async () => {
-  const { container } = render(<DatasetPage />);
+  render(<DatasetPage />);
   selectZip();
   const request = MockRequest.requests[0];
-  const dropZone = container.querySelector('.border-dashed');
+  const dropZone = document.querySelector('[role=dialog] .border-dashed');
   if (!dropZone) throw new Error('Drop zone missing');
   fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['zip'], 'other.zip')] } });
   expect(MockRequest.requests).toHaveLength(1);
@@ -139,9 +140,9 @@ test('explains an invalid annotation JSON and keeps technical details expandable
     request.dispatchEvent(new Event('load'));
     request.dispatchEvent(new Event('loadend'));
   });
-  expect(await screen.findByText(/The annotation file _annotations.coco.json is not valid JSON/)).toBeTruthy();
-  expect(screen.getByText('Technical details').closest('details')?.open).toBe(false);
-  fireEvent.click(screen.getByText('Technical details'));
-  expect(screen.getByText('Technical details').closest('details')?.open).toBe(true);
+  expect(await screen.findByText(/ไฟล์ _annotations.coco.json ไม่ใช่ JSON ที่ถูกต้อง/)).toBeTruthy();
+  expect(screen.getByText('รายละเอียดทางเทคนิค').closest('details')?.open).toBe(false);
+  fireEvent.click(screen.getByText('รายละเอียดทางเทคนิค'));
+  expect(screen.getByText('รายละเอียดทางเทคนิค').closest('details')?.open).toBe(true);
   expect(MockRequest.requests).toHaveLength(1);
 });

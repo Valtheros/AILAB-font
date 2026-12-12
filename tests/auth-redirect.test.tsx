@@ -36,3 +36,12 @@ test('an invalid cookie does not redirect login to a protected page', () => {
   const request = new NextRequest('https://ailab.test/login', { headers: { cookie: 'better-auth.session_token=expired' } });
   expect(proxy(request).status).toBe(200);
 });
+test('Thai URLs keep private routes guarded and preserve deep links', () => {
+  const request = (path: string, cookie = '') => proxy(new NextRequest('https://ailab.test'+path,{headers:{cookie}}));
+  expect(request('/th/tasks/new?dataset=d').headers.get('location')).toBe('https://ailab.test/th/login?callbackURL=%2Ftasks%2Fnew%3Fdataset%3Dd');
+  expect(request('/guide?tab=models','language=th').headers.get('location')).toBe('https://ailab.test/th/guide?tab=models');
+  expect(request('/th/guide?tab=models').headers.get('x-middleware-rewrite')).toBe('https://ailab.test/guide?tab=models');
+  expect(request('/th/api/auth').status).toBe(404);
+  expect(safeCallbackURL('/th/tasks/new')).toBe('/th/tasks/new');
+  expect(safeCallbackURL('/th/login')).toBe('/dashboard');
+});

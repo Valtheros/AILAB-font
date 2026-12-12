@@ -26,7 +26,7 @@ const API_URL = apiBaseUrl();
 
 const quickActions = [
   {
-    title: "Upload dataset",
+    title: "Manage datasets",
     descriptionKey: "dashboard.action.upload.description",
     href: "/dataset",
     icon: Database,
@@ -55,6 +55,8 @@ interface TrainingRun {
   modelName?: string;
   datasetName?: string;
   status?: string;
+  runSlug?: string;
+  epochs: number;
   updatedAt: number | string;
 }
 
@@ -78,6 +80,12 @@ function DashboardWorkspace() {
   const { language, t } = useLanguage();
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [runs, setRuns] = useState<TrainingRun[] | null>(null);
+  const th = language === "th";
+  const [apps,setApps] = useState<number>();
+  const [storage,setStorage] = useState<string>();
+  const [epoch,setEpoch] = useState<number>();
+  const active = runs?.filter(r=>["queued","running","started","stopping","recovery_pending"].includes(r.status || "")) ?? [];
+  const running = active.find(r=>r.status==="running" || r.status==="started");
   const [datasetError, setDatasetError] = useState(false);
   const [runError, setRunError] = useState(false);
 
@@ -94,31 +102,61 @@ function DashboardWorkspace() {
       )
       .catch(() => setDatasetError(true));
 
-    fetch(`${API_URL}/api/tasks`)
+    const refresh = () => fetch(`${API_URL}/api/tasks`)
       .then((response) => {
         if (!response.ok) throw new Error();
         return response.json();
       })
       .then((data: { tasks?: TrainingRun[] }) => setRuns(data.tasks ?? []))
-      .catch(() => setRunError(true));
+      .then(()=>setRunError(false)).catch(() => setRunError(true));
+    void refresh();
+    const timer = setInterval(()=>{if(!document.hidden) void refresh()},30000);
+    fetch(API_URL+"/api/model-apps").then(r=>r.json()).then(data=>setApps(data.apps?.length)).catch(()=>{});
+    fetch(API_URL+"/api/storage").then(r=>r.json()).then(data=>{
+      if(data.limitBytes) setStorage((data.usedBytes/2**30).toFixed(1)+" / "+(data.limitBytes/2**30).toFixed(1)+" GiB");
+    }).catch(()=>{});
+    return ()=>clearInterval(timer);
   }, []);
 
+  useEffect(()=>{
+    const slug=running?.runSlug;
+    if(!slug)return;
+    const controller = new AbortController();
+    fetch(API_URL+"/api/metrics/"+encodeURIComponent(slug),{signal:controller.signal})
+      .then(r=>r.json()).then(data=>{if(!controller.signal.aborted)setEpoch(data.metrics?.at(-1)?.epoch)}).catch(()=>{});
+    return ()=>controller.abort();
+  },[running]);
   return (
     <>
       <div className="flex flex-col gap-6">
         <div className="order-1">
           <PageHeader
-            title="Dashboard"
+            title={th?"ภาพรวม":"Dashboard"}
             description={t("dashboard.header.description")}
           />
         </div>
 
+        <section className="order-1 grid grid-cols-2 gap-4 border-y py-4 md:grid-cols-4">
+          {[
+            [th?"ชุดข้อมูล":"Datasets",datasets?.length,"/dataset"],
+            [th?"เทรนสำเร็จ":"Completed runs",runs?.filter(r=>r.status==="completed").length,"/tasks"],
+            ["Model Apps",apps,"/apps"],[th?"พื้นที่ใช้ไป":"Storage",storage,"/account#storage"]
+          ].map(([title,value,href])=><Link key={href} href={String(href)} className="text-sm text-muted-foreground hover:underline">{title}<strong className="mt-1 block text-lg text-foreground">{value ?? "..."}</strong></Link>)}
+        </section>
+        {active.length>0 && <section className="order-1 space-y-2">
+          <h2 className="font-semibold">{th?"งานที่กำลังดำเนินการ":"Active tasks"}</h2>
+          {active.map(run=><Link key={run.id} href={"/tasks/"+run.id} className="flex flex-wrap justify-between gap-2 border-b py-2 text-sm">
+            <span className="break-all">{run.displayName}</span>
+            <span>{run.status==="queued" && th?"รอคิว":run.status} {run === running && epoch!=null && <>{epoch}/{run.epochs} <progress max={run.epochs} value={epoch}/></>}</span>
+          </Link>)}
+        </section>}
+        {datasets?.length===0 && runs?.length===0 && <Link className="order-1 font-medium text-primary" href="/guide">{th?"เริ่มสร้างโมเดลแรก: เตรียมภาพ → นำเข้า → เทรน → ทดสอบ":"First model: Prepare images → Import → Train → Test"}</Link>}
         <section className="order-3 grid gap-4 md:order-2 lg:grid-cols-2">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Database className="h-5 w-5" />
-                Recent Datasets
+                {th?"ชุดข้อมูลล่าสุด":"Recent Datasets"}
               </CardTitle>
               <CardDescription>{t("dashboard.recent.datasets.description")}</CardDescription>
             </CardHeader>
@@ -131,7 +169,7 @@ function DashboardWorkspace() {
                 <p className="text-sm text-muted-foreground">{t("dashboard.recent.datasets.empty")}</p>
               ) : (
                 datasets.slice(0, 3).map((dataset) => (
-                  <div className="rounded-md border border-border bg-background/70 p-3" key={dataset.id}>
+                  <div className="border-b py-3" key={dataset.id}>
                     <div className="flex items-start justify-between gap-3">
                       <p className="break-words text-sm font-medium">{dataset.name}</p>
                       <span className="shrink-0 text-xs text-muted-foreground">{dataset.size}</span>
@@ -143,7 +181,7 @@ function DashboardWorkspace() {
                 ))
               )}
               <Link className="inline-flex items-center gap-2 text-sm font-medium hover:underline" href="/dataset">
-                View all datasets <ArrowRight className="h-4 w-4" />
+                {th?"ดูชุดข้อมูลทั้งหมด":"View all datasets"} <ArrowRight className="h-4 w-4" />
               </Link>
             </CardContent>
           </Card>
@@ -152,7 +190,7 @@ function DashboardWorkspace() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Activity className="h-5 w-5" />
-                Recent Tasks
+                {th?"งานล่าสุด":"Recent Tasks"}
               </CardTitle>
               <CardDescription>{t("dashboard.recent.runs.description")}</CardDescription>
             </CardHeader>
@@ -167,10 +205,10 @@ function DashboardWorkspace() {
                 runs.slice(0, 3).map((run) => {
                   const status = run.status || "unknown";
                   return (
-                    <Link href={`/tasks/${run.id}`} className="block rounded-md border border-border bg-background/70 p-3 hover:bg-accent" key={run.id}>
+                    <Link href={`/tasks/${run.id}`} className="block border-b py-3 hover:bg-accent" key={run.id}>
                       <div className="flex items-start justify-between gap-3">
                         <p className="break-words text-sm font-medium">{run.displayName}</p>
-                        <StatusBadge tone={statusTone(status)}>{status}</StatusBadge>
+                        <StatusBadge tone={statusTone(status)}>{t(status)}</StatusBadge>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {run.modelName || t("dashboard.recent.unknownModel")} · {run.datasetName || t("dashboard.recent.noDataset")} · {formatDate(run.updatedAt, language === "th" ? "th-TH" : "en-US")}
@@ -180,7 +218,7 @@ function DashboardWorkspace() {
                 })
               )}
               <Link className="inline-flex items-center gap-2 text-sm font-medium hover:underline" href="/tasks">
-                View all tasks <ArrowRight className="h-4 w-4" />
+                {th?"ดูงานทั้งหมด":"View all tasks"} <ArrowRight className="h-4 w-4" />
               </Link>
             </CardContent>
           </Card>
@@ -188,13 +226,13 @@ function DashboardWorkspace() {
 
         <Card className="order-2 md:order-3">
           <CardHeader>
-            <CardTitle>Quick Actions</CardTitle>
+            <CardTitle>{th?"ทางลัด":"Quick Actions"}</CardTitle>
             <CardDescription>{t("dashboard.quick.description")}</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2">
             {quickActions.map(({ descriptionKey, href, icon: Icon, title }) => (
               <Link
-                className="group rounded-lg border border-border bg-background/70 p-4 transition-colors hover:bg-accent"
+                className="group rounded-md p-3 transition-colors hover:bg-accent"
                 href={href}
                 key={href}
               >
@@ -204,7 +242,7 @@ function DashboardWorkspace() {
                   </span>
                   <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                 </div>
-                <h2 className="mt-6 text-sm font-semibold">{title}</h2>
+                <h2 className="mt-2 text-sm font-semibold">{th ? href === "/dataset" ? "จัดการชุดข้อมูล" : "เปิดงานเทรน" : title}</h2>
                 <p className="mt-2 text-xs leading-5 text-muted-foreground">{t(descriptionKey)}</p>
               </Link>
             ))}

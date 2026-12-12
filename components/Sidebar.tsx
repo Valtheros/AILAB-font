@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  LayoutDashboard,
+  LayoutDashboard, PanelLeft,
   Database,
   Tags,
   ListTodo,
@@ -22,31 +22,6 @@ import { useEffect, type RefObject } from "react";
 import { authClient } from "@/lib/auth-client";
 import { useLanguage } from "@/components/language-provider";
 
-const navItems = [
-  { title: "Annotation", href: "/annotate", icon: Tags },
-  {
-    title: "Dashboard",
-    href: "/dashboard",
-    icon: LayoutDashboard,
-  },
-  {
-    title: "Dataset",
-    href: "/dataset",
-    icon: Database,
-  },
-  {
-    title: "Tasks",
-    href: "/tasks",
-    icon: ListTodo,
-  },
-  {
-    title: "Account",
-    href: "/account",
-    icon: UserRound,
-  },
-  { title: "Model Apps", href: "/apps", icon: Rocket },
-];
-
 const adminNavItem = {
   title: "Admin",
   href: "/admin/users",
@@ -54,19 +29,27 @@ const adminNavItem = {
 };
 
 interface SidebarProps {
+  collapsed?: boolean;
+  toggle?: () => void;
   isOpen: boolean;
   onClose: () => void;
   menuButtonRef: RefObject<HTMLButtonElement | null>;
 }
 
-export function Sidebar({ isOpen, onClose, menuButtonRef }: SidebarProps) {
-  const pathname = usePathname();
+export function Sidebar({ collapsed, toggle, isOpen, onClose, menuButtonRef }: SidebarProps) {
+  const pathname = usePathname().replace(/^\/th(?=\/|$)/, "");
   const { data: session } = authClient.useSession();
   const { language } = useLanguage();
   const thai = language === "th";
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === "admin";
   const visibleNavItems = [
-    ...navItems,
+    { title: thai ? "ภาพรวม" : "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+    { title: "Annotation", href: "/annotate", icon: Tags },
+    { title: thai ? "ชุดข้อมูล" : "Dataset", href: "/dataset", icon: Database },
+    { title: thai ? "งานเทรน" : "Tasks", href: "/tasks", icon: ListTodo },
+    { title: "Model Apps", href: "/apps", icon: Rocket },
+    { title: thai ? "บัญชีและตั้งค่า" : "Account", href: "/account", icon: UserRound },
+    { title: thai ? "พื้นที่จัดเก็บ" : "Storage", href: "/account#storage", icon: HardDrive },
     { title: thai ? "คู่มือ" : "Guide", href: "/guide", icon: BookOpenCheck },
     ...(isAdmin ? [adminNavItem, { title: 'Compute', href: '/admin/compute', icon: ShieldCheck },
       { title: thai ? 'พื้นที่ผู้ใช้' : 'User storage', href: '/admin/storage', icon: HardDrive }] : []),
@@ -89,18 +72,20 @@ export function Sidebar({ isOpen, onClose, menuButtonRef }: SidebarProps) {
   const navigation = <nav aria-label={thai ? "เมนูหลัก" : "Main navigation"} className="flex-1 space-y-1 overflow-y-auto p-3">
     {visibleNavItems.map((item) => {
       const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
-      return <Link key={item.href} href={item.href} onClick={onClose} aria-current={isActive ? "page" : undefined}
+      return <Link key={item.href} title={item.title} href={item.href} onClick={onClose} aria-current={isActive ? "page" : undefined}
         className={cn("flex items-center gap-3 rounded-md border px-3 py-2.5 text-sm font-medium transition-colors",
-          isActive ? "border-foreground bg-foreground text-background" : "border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-accent-foreground")}>
+          isActive ? "border-primary/20 bg-primary/10 text-primary" : "border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-accent-foreground")}>
         <item.icon className="h-5 w-5 shrink-0" /><span>{item.title}</span>
       </Link>;
     })}
   </nav>;
 
+  const label = collapsed ? (thai ? "ขยายเมนู" : "Expand menu") : (thai ? "ย่อเมนู" : "Collapse menu");
   return (
     <>
-      <aside className="fixed left-0 top-16 z-40 hidden h-[calc(100vh-4rem)] w-64 border-r border-border bg-card/95 backdrop-blur lg:block">
+      <aside className={cn("fixed left-0 top-16 z-40 hidden h-[calc(100vh-4rem)] border-r bg-card lg:flex lg:flex-col",collapsed ? "w-20 [&_a]:justify-center [&_span]:sr-only" : "w-64")}>
         {navigation}
+        <Button className="m-4" size="icon" variant="ghost" title={label} aria-label={label} onClick={toggle}><PanelLeft /></Button>
       </aside>
       <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
         <DialogContent showCloseButton={false} aria-describedby={undefined}
