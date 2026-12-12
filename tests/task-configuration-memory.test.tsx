@@ -104,14 +104,14 @@ test('advanced model and worker parameters stay hidden until opened without chan
   view.unmount();
 });
 
-test('Label Studio mask classes show dataset values and cannot be edited', async () => {
+test.each(['label_studio', 'coco'])('%s mask classes show dataset values and cannot be edited', async (origin) => {
   const catalog = structuredClone(catalogPlaceholder);
   catalog.tasks[0].models[0].id = 'deeplabv3plus';
   catalog.tasks[0].models[0].params = [
     { key: 'num_classes', label: 'Mask classes', type: 'number', default: 2 },
     { key: 'ignore_index', label: 'Ignored mask value', type: 'number', default: 255 },
   ];
-  const datasets = [{ id: 'data', name: 'labelled', images: 10, size: '1MB', formats: [], tasks: [], compatibleModels: [{ id: 'deeplabv3plus', ready: true }], labelSchema: { origin: 'label_studio', numClasses: 3 } }];
+  const datasets = [{ id: 'data', name: 'labelled', images: 10, size: '1MB', formats: [], tasks: [], compatibleModels: [{ id: 'deeplabv3plus', ready: true }], labelSchema: { origin, numClasses: 3 } }];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
     url.endsWith('/api/model-catalog') ? catalog : url.endsWith('/api/datasets') ? { datasets }
       : { ok: true, estimatedVramMb: 1, safeLimitMb: 2, isWithinLimit: true, batchSize: 2, warnings: [], errors: [], suggestions: [] },

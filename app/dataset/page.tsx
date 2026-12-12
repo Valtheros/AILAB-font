@@ -189,9 +189,15 @@ export default function DatasetPage() {
   return <MainLayout><DatasetWorkspace /></MainLayout>;
 }
 
+type PendingImport = { id: string; name: string; canCancel: boolean };
+
 function DatasetWorkspace() {
   const { t, language } = useLanguage();
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [pendingImports, setPendingImports] = useState<PendingImport[]>([]);
+  const [discard, setDiscard] = useState<PendingImport | null>(null);
+  const [recovering, setRecovering] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadStage, setUploadStage] = useState<"uploading" | "inspecting" | "importing">("uploading");
@@ -202,6 +208,7 @@ function DatasetWorkspace() {
   const [uploadMessage, setUploadMessage] = useState("");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [pendingUploadToken, setPendingUploadToken] = useState<string | null>(null);
+  const [isClearing, setIsClearing] = useState(false);
   const [importPreview, setImportPreview] = useState<{ datasetName: string; profile: ImportProfile } | null>(null);
   const [collectionChoice, setCollectionChoice] = useState("new");
   const [isLoading, setIsLoading] = useState(true);
@@ -215,8 +222,28 @@ function DatasetWorkspace() {
   const [tagPreferences, setTagPreferences] = useState<Record<string, DatasetTagPreference>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadRequestRef = useRef<XMLHttpRequest | null>(null);
+  const pendingUploadTokenRef = useRef<string | null>(null);
+  const isImportingRef = useRef(false);
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
-  useEffect(() => () => uploadRequestRef.current?.abort(), []);
+  const setStagedToken = useCallback((token: string | null) => {
+    pendingUploadTokenRef.current = token;
+    setPendingUploadToken(token);
+  }, []);
+
+  useEffect(() => () => {
+    uploadRequestRef.current?.abort();
+    const token = pendingUploadTokenRef.current;
+    if (token && !isImportingRef.current) {
+      void fetch(`${API_URL}/api/datasets/staged-uploads/${encodeURIComponent(token)}`, {
+        method: "DELETE",
+        keepalive: true,
+      }).catch(() => undefined);
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -252,23 +279,25 @@ function DatasetWorkspace() {
   const fetchDatasets = useCallback(async () => {
     setIsLoading(true);
     try {
-      const response = await fetch(`${API_URL}/api/datasets`);
+      const response = await fetch(`${API_URL}/api/datasets?includePending=true`, { cache: "no-store" });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data) {
         throw new Error(`Dataset service returned ${response.status}`);
       }
       setDatasets(data.datasets ?? []);
+      setPendingImports(data.pendingImports ?? []);
       setLoadError("");
     } catch (error) {
       console.error("Failed to fetch datasets:", error);
       setDatasets([]);
+      setPendingImports([]);
       setLoadError(
-        `Dataset service unavailable. ${t("common.backendReachable")}`,
+        `Dataset service unavailable. ${tRef.current("common.backendReachable")}`,
       );
     } finally {
       setIsLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Start the initial dataset request and loading state.
@@ -348,7 +377,51 @@ function DatasetWorkspace() {
     });
   };
 
+  const discardStagedUpload = useCallback(async (token: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`${API_URL}/api/datasets/staged-uploads/${encodeURIComponent(token)}`, {
+        method: "DELETE",
+      });
+      if (response.ok || response.status === 404) {
+        return true;
+      }
+      if (response.status === 409) {
+        await fetchDatasets();
+        return true;
+      }
+    } catch {
+      // Keep the preview and token so a failed request can be retried.
+    }
+    setUploadMessage(language === "th" ? "ล้างไฟล์ชั่วคราวไม่สำเร็จ กรุณาลองใหม่" : "Could not clear the staged upload. Please retry.");
+    return false;
+  }, [fetchDatasets, language]);
+
+  const clearStagedUpload = async () => {
+    if (isUploading || isClearing) return;
+    const token = pendingUploadTokenRef.current;
+    setIsClearing(true);
+    try {
+      if (token) {
+        const cleared = await discardStagedUpload(token);
+        if (!cleared) {
+          setUploadStatus("error");
+          return;
+        }
+      }
+      setPendingFile(null);
+      setStagedToken(null);
+      setImportPreview(null);
+      setUploadStatus("idle");
+      setUploadMessage("");
+      setUploadProgress(0);
+    } finally {
+      setIsClearing(false);
+    }
+  };
+
   const inspectFile = async (file: File) => {
+    if (isUploading || isClearing) return;
+    const previousToken = pendingUploadTokenRef.current;
     if (!file.name.toLowerCase().endsWith(".zip")) {
       setUploadStatus("error");
       setUploadMessage("Please upload a .zip dataset.");
@@ -356,22 +429,29 @@ function DatasetWorkspace() {
     }
 
     if (file.size > MAX_DATASET_UPLOAD_BYTES) {
-      setPendingFile(null);
-      setPendingUploadToken(null);
-      setImportPreview(null);
       setUploadStatus("error");
       setUploadMessage(t("dataset.upload.tooLargeApp"));
       return;
     }
 
-    setPendingFile(file);
-    setPendingUploadToken(null);
-    setImportPreview(null);
     setIsUploading(true);
     setUploadStage("uploading");
     setUploadStatus("uploading");
     setUploadProgress(0);
     setUploadMessage(t("dataset.upload.uploading").replace("{name}", file.name));
+
+    if (previousToken) {
+      const discarded = await discardStagedUpload(previousToken);
+      if (!discarded) {
+        setIsUploading(false);
+        setUploadStatus("error");
+        return;
+      }
+      setStagedToken(null);
+    }
+
+    setPendingFile(file);
+    setImportPreview(null);
 
     try {
       const result = await sendDatasetZip<{ dataset_name: string; profile: ImportProfile; uploadToken: string }>(
@@ -383,13 +463,13 @@ function DatasetWorkspace() {
       const matches = new Map(datasets.filter((dataset) => dataset.collectionId && dataset.collectionName === result.dataset_name)
         .map((dataset) => [dataset.collectionId!, dataset.collectionName!]));
       setCollectionChoice(matches.size === 1 ? [...matches.keys()][0] : "new");
-      setPendingUploadToken(result.uploadToken);
+      setStagedToken(result.uploadToken);
       setUploadStatus("success");
       setUploadProgress(100);
       setUploadMessage(`${result.dataset_name} is ready to import.`);
     } catch (error) {
       setPendingFile(null);
-      setPendingUploadToken(null);
+      setStagedToken(null);
       setUploadStatus("error");
       setUploadMessage(normalizeUploadMessage(error instanceof Error ? error.message : "Inspection failed"));
     } finally {
@@ -398,7 +478,8 @@ function DatasetWorkspace() {
   };
 
   const importFile = async () => {
-    if (!pendingFile || !pendingUploadToken) return;
+    if (!pendingFile || !pendingUploadToken || isClearing) return;
+    isImportingRef.current = true;
     setIsUploading(true);
     setUploadStage("importing");
     setUploadStatus("uploading");
@@ -421,7 +502,7 @@ function DatasetWorkspace() {
         `${result.dataset_name} imported. Detected: ${(result.tasks ?? []).join(", ") || "dataset"}`,
       );
       setPendingFile(null);
-      setPendingUploadToken(null);
+      setStagedToken(null);
       setImportPreview(null);
       await fetchDatasets();
       setTimeout(() => {
@@ -433,7 +514,32 @@ function DatasetWorkspace() {
       setUploadStatus("error");
       setUploadMessage(normalizeUploadMessage(error instanceof Error ? error.message : "Import failed"));
     } finally {
+      isImportingRef.current = false;
       setIsUploading(false);
+    }
+  };
+
+  const recoverImport = async (item: PendingImport, cancel = false) => {
+    setDiscard(null);
+    setRecovering(item.id);
+    setRecoveryError("");
+    try {
+      const response = cancel
+        ? await fetch(`${API_URL}/api/datasets/imports/${item.id}`, { method: "DELETE" })
+        : await fetch(`${API_URL}/api/datasets/import`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ importId: item.id }),
+          });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(typeof result?.detail === "string" ? result.detail : "");
+      }
+    } catch (error) {
+      setRecoveryError((error instanceof Error && error.message) ||
+        (language === "th" ? "ดำเนินการไม่สำเร็จ กรุณาลองอีกครั้ง" : "Could not update this import. Please retry."));
+    } finally {
+      await fetchDatasets();
+      setRecovering(null);
     }
   };
 
@@ -499,6 +605,38 @@ function DatasetWorkspace() {
           }
         />
 
+        {recoveryError && <p role="alert" className="break-words text-sm text-destructive">{recoveryError}</p>}
+        {pendingImports.length > 0 && (
+          <section className="space-y-2 border-b pb-4">
+            <h2 className="font-semibold">{language === "th" ? "นำเข้ายังไม่เสร็จ" : "Unfinished imports"}</h2>
+            {pendingImports.map(item => (
+              <div key={item.id} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-auto break-all text-sm">{item.name}</span>
+                <Button size="sm" disabled={isUploading || !!recovering} onClick={() => recoverImport(item)}>
+                  <RotateCcw className={recovering === item.id ? "animate-spin" : ""} />
+                  {language === "th" ? "นำเข้าต่อ" : "Resume import"}
+                </Button>
+                {item.canCancel && <Button variant="outline" size="sm" disabled={isUploading || !!recovering} onClick={() => setDiscard(item)}>
+                  <X />{language === "th" ? "ยกเลิกการนำเข้า" : "Cancel import"}
+                </Button>}
+              </div>
+            ))}
+          </section>
+        )}
+        <Dialog open={!!discard} onOpenChange={open => { if (!open) setDiscard(null); }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{language === "th" ? "ยกเลิกการนำเข้า?" : "Cancel import?"}</DialogTitle>
+              <DialogDescription className="break-all">{discard?.name}</DialogDescription>
+            </DialogHeader>
+            <p className="text-sm">{language === "th" ? "ไฟล์ชั่วคราวจะถูกลบ หากต้องการนำเข้าอีกครั้งต้องอัปโหลด ZIP ใหม่ เวอร์ชันก่อนหน้าจะไม่ถูกลบ" : "Temporary files will be removed. You will need to upload the ZIP again. Previous versions are unaffected."}</p>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDiscard(null)}>{language === "th" ? "กลับ" : "Back"}</Button>
+              <Button variant="destructive" onClick={() => discard && recoverImport(discard, true)}>{language === "th" ? "ยืนยันการยกเลิก" : "Confirm cancellation"}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         <section className="grid gap-4 xl:grid-cols-[1.1fr_.9fr]">
           <Card>
             <CardHeader>
@@ -521,7 +659,7 @@ function DatasetWorkspace() {
                 ref={fileInputRef}
                 type="file"
                 accept=".zip"
-                disabled={isUploading}
+                disabled={isUploading || isClearing}
                 className="hidden"
                 onChange={(event) => {
                   const file = event.target.files?.[0];
@@ -538,11 +676,11 @@ function DatasetWorkspace() {
                 onDrop={(event) => {
                   event.preventDefault();
                   setIsDragging(false);
-                  if (isUploading) return;
+                  if (isUploading || isClearing) return;
                   const file = event.dataTransfer.files?.[0];
                   if (file) inspectFile(file);
                 }}
-                onClick={() => !isUploading && fileInputRef.current?.click()}
+                onClick={() => !isUploading && !isClearing && fileInputRef.current?.click()}
                 className={`cursor-pointer rounded-lg border border-dashed p-8 text-center transition-colors sm:p-10 ${
                   isDragging
                     ? "border-foreground bg-accent"
@@ -711,22 +849,16 @@ function DatasetWorkspace() {
                     <p className="text-xs text-muted-foreground">{language === "th" ? "ข้อมูลเวอร์ชันเดิมยังคงอยู่ เลขเวอร์ชันที่จองแล้วอาจข้ามได้เมื่อยกเลิก" : "Existing versions are preserved. Version numbers reserved by cancelled imports may be skipped."}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button onClick={importFile} disabled={isUploading || !pendingFile || !pendingUploadToken}>
+                    <Button onClick={importFile} disabled={isUploading || isClearing || !pendingFile || !pendingUploadToken}>
                       <Upload className="h-4 w-4" />
                       Import dataset
                     </Button>
                     <Button
                       variant="outline"
-                      onClick={() => {
-                        setPendingFile(null);
-                        setPendingUploadToken(null);
-                        setImportPreview(null);
-                        setUploadStatus("idle");
-                        setUploadMessage("");
-                        setUploadProgress(0);
-                      }}
+                      disabled={isUploading || isClearing}
+                      onClick={() => void clearStagedUpload()}
                     >
-                      Clear
+                      {isClearing ? (language === "th" ? "กำลังล้าง..." : "Clearing...") : (language === "th" ? "ล้าง" : "Clear")}
                     </Button>
                   </div>
                 </>
